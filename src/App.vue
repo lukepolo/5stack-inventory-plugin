@@ -140,6 +140,7 @@ const PatternScoreRail = defineAsyncComponent(() => import("./components/Pattern
 import { SCAN_READ_SIZE } from "./patternScan";
 import { belowContainedArt, CARD_CROP_MARGIN, containedRect } from "./containedArt";
 import { defaultEquipSides, onEverySide } from "./teamSides";
+import { dragLeftCell } from "./loadoutDrag";
 import { useRenderWindow, WINDOW_FIRST } from "./composables/useRenderWindow";
 import ViewerControls from "./components/ViewerControls.vue";
 import ItemStage from "./components/ItemStage.vue";
@@ -2019,7 +2020,10 @@ function onCellDragEnd() {
 // other cells (reorder) — so one set of handlers branches on which is live.
 function onCellDragOver(pos: string, e: DragEvent) {
   if (dragPos.value) {
-    if (!canSwap(dragPos.value, pos)) return;
+    if (!canSwap(dragPos.value, pos)) {
+      swapOverPos.value = null;
+      return;
+    }
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
     swapOverPos.value = pos;
@@ -2027,7 +2031,11 @@ function onCellDragOver(pos: string, e: DragEvent) {
     onSlotDragOver(pos, e);
   }
 }
-function onCellDragLeave(pos: string) {
+function onCellDragLeave(pos: string, e: DragEvent) {
+  const cell = e.currentTarget as HTMLElement | null;
+  if (cell && !dragLeftCell(cell, e.relatedTarget, e.clientX, e.clientY)) {
+    return;
+  }
   if (swapOverPos.value === pos) swapOverPos.value = null;
   if (dragOverPos.value === pos) dragOverPos.value = null;
 }

@@ -181,6 +181,9 @@ jobs:
       - name: Zoom stays under the pointer and the 3D loading pill sits under the picture
         run: npm run check:spotlight
 
+      - name: A loadout swap preview holds still and drags from the cell, not its art
+        run: npm run check:loadout-drag
+
   # NOT in the job above: tools/charmsim-check.ts needs a directory of
   # *.phys.json from the extracted CS2 assets, which no clean runner has. Run it
   # by hand against a mount with `npm run check:charmsim -- <dir>`. Splitting it
