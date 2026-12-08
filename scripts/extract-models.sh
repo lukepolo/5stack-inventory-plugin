@@ -244,7 +244,10 @@ set -euo pipefail
 # v42 (2026-12-08): no pipeline change. cs2-lib 9.10.0 -> 9.11.0 (Singapore 2026)
 # adds 1,591 items, stickers, charms, graffiti, coins and music kits, and renames
 # the hash on 66 of 200 model paths and 1,075 material paths, so a mount
-# extracted against the old names 404s their art (the v31 rule).
+# extracted against the old names 404s their art (the v31 rule). The bump also
+# re-bakes every cached card, which the sticker render changes alongside it need:
+# the game's sticker art drawn at its authored size, and each sticker turned by its
+# anchor's own turn.
 # v41 (2026-11-11): anisotropic-gloss materials are matte again: agent hair and
 # the chicken's feathers, 64 materials. 20.x reads their roughness from the
 # metalness texture, which is 0 in all of them, so v40 drew them as glass.
@@ -2548,7 +2551,8 @@ def slot(rec):
             "mesh": str(rec.get("Mesh") or "body_hd"),
             "offset": [round(float(off[0]), 6), round(float(off[1]), 6)],
             "scale": float(rec["Scale"]),
-            # Radians — values top out around 0.19, which is meaningless as degrees.
+            # Turns: ValveResourceFormat reads it as Rotation * 360 degrees
+            # (ModelExtract.Markup.cs).
             "rotation": float(rec.get("Rotation") or 0.0),
         }
     except (KeyError, TypeError, ValueError):

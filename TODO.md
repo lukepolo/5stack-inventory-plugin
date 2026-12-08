@@ -49,14 +49,14 @@ Two things to know while checking:
 
 The model's own per-slot base rotation is now applied: `uvCut.rot` is `r` plus
 `anchorTurn(mk)` (`src/stickerAngle.ts`), and a sticker that changes slot keeps
-its angle on the gun. It is read as TURNS (x 360), from DEAFCS's measurement that
-the Glock's fourth anchor sits about 22.7° over on the unwrap; this file used to
-guess radians, which would put it at about 3.6°. Neither the unit nor the sign
-has been checked in game here.
+its angle on the gun. It is read as TURNS (x 360), as ValveResourceFormat does
+(`ModelExtract.Markup.cs`, `Rotation * 360`), which puts the Glock's fourth anchor
+about 22.7° over on the unwrap, as DEAFCS measured; this file used to guess
+radians. The sign has not been checked in game here.
 
 Verify it the same way as the flip: one asymmetric sticker on the Glock's slot 4
-at ROT 0, in game and in the panel. Off by about 19° means radians (change
-`anchorTurn`); off by about 45° means the sign (subtract it instead).
+at ROT 0, in game and in the panel. Off by about 45° means the sign (subtract it
+instead).
 
 ---
 
