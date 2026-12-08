@@ -42,6 +42,7 @@ import {
 } from "./charmPhysics";
 import { applyStickerMask, applyStickerSfx, setStickerWear, type StickerHoloLive, type StickerSfx } from "./stickerShader";
 import { stickerSquare } from "./stickerSquare";
+import { anchorTurn } from "./stickerAngle";
 import { createStickerGlow } from "./stickerGlow";
 import { compositeGlove, gloveLegacySeedMoves, loadGlovePaintDef } from "./gloveComposite";
 import { compositeGloveModern, gloveSeedMoves, loadGloveModernDef } from "./gloveCompositeModern";
@@ -74,6 +75,7 @@ import {
   MODULE_GLB,
   MODULE_GLB_KNIFE,
   pickAnchor,
+  qangleForward,
   stattrakTransform,
   type StatTrakAnchor,
 } from "./stattrakModule";
@@ -7800,7 +7802,7 @@ async function buildViewer(
       // does not depend on it.
       const near = (liveMesh.get(st.slot)?.userData.stickerCenter as import("three").Vector3 | undefined) ?? null;
       hit = uv1ToSurface(u, v, near, 0.5 / (mk.scale || 1));
-      if (UV_DECAL) uvCut = { u, v, size: 1 / (mk.scale || 1), rot: STICKER_ROT_SIGN * ((st.r ?? 0) * Math.PI) / 180 };
+      if (UV_DECAL) uvCut = { u, v, size: 1 / (mk.scale || 1), rot: STICKER_ROT_SIGN * (((st.r ?? 0) + anchorTurn(mk)) * Math.PI) / 180 };
     } else {
       const l = slotBaseL(st.slot) + clamp(st.x ?? 0, bounds.x[0], bounds.x[1]) * OFFSET_SCALE;
       const h = baseH + clamp(st.y ?? 0, bounds.y[0], bounds.y[1]) * OFFSET_SCALE;
@@ -12987,20 +12989,15 @@ async function buildViewer(
      *
      * Both halves are needed, and they come from different places. Which way is
      * OUT is a fact about the weapon, so it is measured off the surface. Which
-     * way the text READS is authored, so it comes from the angles: their frame's
-     * forward axis, projected into that surface. Measured on the two ends of the
-     * range this must satisfy at once — Deagle 0.986 vertical (down the grip),
-     * AK 0.999 along the barrel.
+     * way the text READS is authored, so it comes from the angles: the forward
+     * vector of their Source QAngle, projected into that surface — Deagle 0.986
+     * vertical (down the grip), AK 0.999 along the barrel. An XYZ Euler of the
+     * negated angles, fitted to those two, read the Glock's 138 degrees over.
      */
     const anchorAngles = picked.anchor.angles;
     const normal = surfaceNormalAt(mod.position);
     if (!asAuthored && normal && anchorAngles.length === 3) {
-      const rad = Math.PI / 180;
-      // Negated XYZ — settled by sweeping every order/permutation/sign against
-      // those two weapons rather than derived from a convention we cannot check.
-      const authored = new THREE.Quaternion().setFromEuler(
-        new THREE.Euler(-anchorAngles[0] * rad, -anchorAngles[1] * rad, -anchorAngles[2] * rad, "XYZ"),
-      );
+      const wanted = new THREE.Vector3(...qangleForward(anchorAngles));
       // A plate on its own BONE reads along that bone as the pose turned it.
       // Every gun's plate rides the body, which the pose leaves square (0.05-0.09
       // degrees), so the angles alone were enough — until the Dual Berettas,
@@ -13011,9 +13008,10 @@ async function buildViewer(
       if (picked.bone) {
         const frames = moduleFrames ?? { xform: poseXform, bones: poseBones };
         const turn = clipRotation(THREE, frames.bones.byName.get(picked.bone), frames.bones.modelQuat);
-        if (turn) authored.premultiply(turn);
+        if (turn) {
+          wanted.applyQuaternion(turn);
+        }
       }
-      const wanted = new THREE.Vector3(0, 0, 1).applyQuaternion(authored);
       const long = wanted.sub(normal.clone().multiplyScalar(wanted.dot(normal)));
       // Degenerate only if the plate reads straight out of the surface, which no
       // shipped anchor does — fall back to the flat-along-the-body orientation.

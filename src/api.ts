@@ -723,6 +723,7 @@ export interface StickerSlot {
   offset: [number, number];
   /** UV magnification: the sticker spans 1/scale UV units. */
   scale: number;
+  /** The anchor's own turn on the unwrap, in turns — see stickerAngle.ts. */
   rotation: number;
   special?: string;
   /** Authored placement area as flat 2D triangle soup, same space as `offset`.

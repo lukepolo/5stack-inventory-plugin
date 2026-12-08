@@ -141,6 +141,7 @@ import { SCAN_READ_SIZE } from "./patternScan";
 import { belowContainedArt, CARD_CROP_MARGIN, containedRect } from "./containedArt";
 import { defaultEquipSides, onEverySide } from "./teamSides";
 import { dragLeftCell } from "./loadoutDrag";
+import { turnBetween } from "./stickerAngle";
 import { useRenderWindow, WINDOW_FIRST } from "./composables/useRenderWindow";
 import ViewerControls from "./components/ViewerControls.vue";
 import ItemStage from "./components/ItemStage.vue";
@@ -4000,8 +4001,9 @@ function setStickerWear(slot: number, w: number) {
  * Each keeps its place on the gun. x/y are offsets from the SLOT'S anchor (see
  * slotMarkup in viewer3d), so they are re-expressed against the new slot's —
  * picked the way the viewer picks them: this finish's body, the exact anchor or
- * else the first. Rotation is not anchor-relative and carries over as is; the
- * size follows the new slot's scale, as it does in game.
+ * else the first. Rotation is counted from the anchor's own turn, so it is
+ * re-expressed too (stickerAngle.ts); the size follows the new slot's scale, as
+ * it does in game.
  */
 async function moveSticker(from: number, to: number) {
   const c = craft.value;
@@ -4026,6 +4028,7 @@ async function moveSticker(from: number, to: number) {
       ...st,
       x: fit(fromA.offset[0] + (st.x ?? 0) - toA.offset[0], geo?.bounds?.x),
       y: fit(fromA.offset[1] + (st.y ?? 0) - toA.offset[1], geo?.bounds?.y),
+      r: turnBetween(st.r, fromA, toA),
     };
   };
   const a = c.stickers[from];
