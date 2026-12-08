@@ -140,6 +140,8 @@ const PatternScoreRail = defineAsyncComponent(() => import("./components/Pattern
 import { SCAN_READ_SIZE } from "./patternScan";
 import { belowContainedArt, CARD_CROP_MARGIN, containedRect } from "./containedArt";
 import { defaultEquipSides, onEverySide } from "./teamSides";
+import { dragLeftCell } from "./loadoutDrag";
+import { turnBetween } from "./stickerAngle";
 import { useRenderWindow, WINDOW_FIRST } from "./composables/useRenderWindow";
 import ViewerControls from "./components/ViewerControls.vue";
 import ItemStage from "./components/ItemStage.vue";
@@ -2019,7 +2021,10 @@ function onCellDragEnd() {
 // other cells (reorder) — so one set of handlers branches on which is live.
 function onCellDragOver(pos: string, e: DragEvent) {
   if (dragPos.value) {
-    if (!canSwap(dragPos.value, pos)) return;
+    if (!canSwap(dragPos.value, pos)) {
+      swapOverPos.value = null;
+      return;
+    }
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
     swapOverPos.value = pos;
@@ -2027,7 +2032,11 @@ function onCellDragOver(pos: string, e: DragEvent) {
     onSlotDragOver(pos, e);
   }
 }
-function onCellDragLeave(pos: string) {
+function onCellDragLeave(pos: string, e: DragEvent) {
+  const cell = e.currentTarget as HTMLElement | null;
+  if (cell && !dragLeftCell(cell, e.relatedTarget, e.clientX, e.clientY)) {
+    return;
+  }
   if (swapOverPos.value === pos) swapOverPos.value = null;
   if (dragOverPos.value === pos) dragOverPos.value = null;
 }
@@ -3992,8 +4001,9 @@ function setStickerWear(slot: number, w: number) {
  * Each keeps its place on the gun. x/y are offsets from the SLOT'S anchor (see
  * slotMarkup in viewer3d), so they are re-expressed against the new slot's —
  * picked the way the viewer picks them: this finish's body, the exact anchor or
- * else the first. Rotation is not anchor-relative and carries over as is; the
- * size follows the new slot's scale, as it does in game.
+ * else the first. Rotation is counted from the anchor's own turn, so it is
+ * re-expressed too (stickerAngle.ts); the size follows the new slot's scale, as
+ * it does in game.
  */
 async function moveSticker(from: number, to: number) {
   const c = craft.value;
@@ -4018,6 +4028,7 @@ async function moveSticker(from: number, to: number) {
       ...st,
       x: fit(fromA.offset[0] + (st.x ?? 0) - toA.offset[0], geo?.bounds?.x),
       y: fit(fromA.offset[1] + (st.y ?? 0) - toA.offset[1], geo?.bounds?.y),
+      r: turnBetween(st.r, fromA, toA),
     };
   };
   const a = c.stickers[from];

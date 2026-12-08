@@ -41,6 +41,8 @@ import {
   worldToCharmDir,
 } from "./charmPhysics";
 import { applyStickerMask, applyStickerSfx, setStickerWear, type StickerHoloLive, type StickerSfx } from "./stickerShader";
+import { backingCard, stickerSquare } from "./stickerSquare";
+import { anchorTurn } from "./stickerAngle";
 import { createStickerGlow } from "./stickerGlow";
 import { compositeGlove, gloveLegacySeedMoves, loadGlovePaintDef } from "./gloveComposite";
 import { compositeGloveModern, gloveSeedMoves, loadGloveModernDef } from "./gloveCompositeModern";
@@ -73,6 +75,7 @@ import {
   MODULE_GLB,
   MODULE_GLB_KNIFE,
   pickAnchor,
+  qangleForward,
   stattrakTransform,
   type StatTrakAnchor,
 } from "./stattrakModule";
@@ -1319,9 +1322,10 @@ async function loadBitmap(url: string, opts?: ImageBitmapOptions): Promise<Image
 }
 
 /**
- * Sticker art, cropped to the pixels that are actually inked.
+ * Sticker art: the game's own square texture drawn whole when the mount has it
+ * (stickerSquare), else the inventory icon cropped to the pixels that are inked.
  *
- * What we draw is the INVENTORY ICON, not the sticker texture the game draws.
+ * The icon is not the sticker texture the game draws.
  * The two are different assets and the icon is the wrong shape: measured on
  * Dystopian Gaze, the icon is 512x384 with the art inset 11.5% on each side,
  * flush to the top and 11.2% clear of the bottom, while the sticker material
@@ -1331,9 +1335,10 @@ async function loadBitmap(url: string, opts?: ImageBitmapOptions): Promise<Image
  * the art, and the asymmetric top/bottom padding hung it above its own anchor.
  *
  * Cropping to the ink removes the icon's arbitrary padding, and the returned
- * aspect lets the caller letterbox it inside the footprint so proportions
- * survive. The real fix is extracting `g_tSticker0` (the game's own square
- * texture) — none of the ~10k sticker albedos are on the mount today.
+ * ink fractions let the caller letterbox it inside the footprint so proportions
+ * survive. `g_tSticker0` itself is never cropped: its margin is part of the
+ * sticker's size, and cutting it drew Quick Peek's eye, a fifth of its square,
+ * across the whole footprint.
  *
  * Same crop-and-cache the charm art uses, and the same reason.
  */
@@ -1466,7 +1471,7 @@ function paddedSquare(crop: ImageBitmap, side: number, dx: number, dy: number): 
 
 const stickerTexCache = new Map<
   string,
-  Promise<{ tex: import("three").Texture; aspect: number; realStickerArt: boolean } | null>
+  Promise<{ tex: import("three").Texture; inkW: number; inkH: number; realStickerArt: boolean } | null>
 >();
 /** Resolved half of stickerTexCache — see texReady for why the sync path matters. */
 const stickerReady = new Map<string, import("three").Texture>();
@@ -1530,16 +1535,16 @@ function loadStickerTexture(url: string) {
           }
         }
         if (maxX < 0) return null; // fully transparent — nothing to draw
-        const w = maxX - minX + 1;
-        const h = maxY - minY + 1;
-        // Re-centre the ink in a SQUARE image, letterboxed with real
+        // Centre what is kept in a SQUARE image, letterboxed with real
         // transparency. Doing it in the image rather than in the uv mapping
         // keeps every caller on a plain [0,1] square. The square may hang past
-        // the source (about one sticker in five): those pixels are the
-        // letterbox.
-        const side = Math.max(w, h);
-        const sx = minX - (((side - w) / 2) | 0);
-        const sy = minY - (((side - h) / 2) | 0);
+        // the source (about one icon in five): those pixels are the letterbox.
+        const { x, y, w, h, sx, sy, side, inkW, inkH } = stickerSquare(
+          img.width,
+          img.height,
+          { minX, minY, maxX, maxY },
+          realStickerArt,
+        );
         // The part of the square the source has pixels for.
         const cx0 = Math.max(0, sx);
         const cy0 = Math.max(0, sy);
@@ -1581,7 +1586,7 @@ function loadStickerTexture(url: string) {
           square.height = side;
           square
             .getContext("2d")!
-            .drawImage(cv, minX, minY, w, h, ((side - w) / 2) | 0, ((side - h) / 2) | 0, w, h);
+            .drawImage(cv, x, y, w, h, ((side - w) / 2) | 0, ((side - h) / 2) | 0, w, h);
           tex = new THREE.CanvasTexture(square);
         }
         tex.colorSpace = THREE.SRGBColorSpace;
@@ -1592,7 +1597,7 @@ function loadStickerTexture(url: string) {
         // effect textures are the game's uncropped files, and the sticker
         // shader walks the map's UV back through this to read them (STK_UV).
         tex.userData.stkArtUv = [sx / img.width, sy / img.height, side / img.width, side / img.height];
-        return { tex, aspect: w / h, realStickerArt };
+        return { tex, inkW, inkH, realStickerArt };
       } catch {
         return null;
       }
@@ -4876,9 +4881,8 @@ async function buildViewer(
       // squashed the square and stretched every wide sticker — the Sticker
       // Crafts mat had the same bug. Only the backing card hugs the ink.
     }
-    const inkX = loaded.aspect >= 1 ? 1 : Math.max(loaded.aspect, 0.01);
-    const inkY = loaded.aspect >= 1 ? 1 / loaded.aspect : 1;
-    backing.scale.set(inkX, inkY, 1);
+    const card = backingCard(loaded.inkW, loaded.inkH);
+    backing.scale.set(card.w, card.h, 1);
     if (info.sfx?.backing) {
       const cached = await loadTexture(paintTextureUrl(info.sfx.backing)).catch(() => null);
       if (cached) {
@@ -4887,8 +4891,8 @@ async function buildViewer(
         // as in dressDecalGroup, so the cached texture is left as it was.
         const tex = cached.clone();
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.repeat.set(inkX, inkY);
-        tex.offset.set((1 - inkX) / 2, (1 - inkY) / 2);
+        tex.repeat.set(card.w, card.h);
+        tex.offset.set(card.offsetX, card.offsetY);
         tex.needsUpdate = true;
         const bm = backing.material as import("three").MeshStandardMaterial;
         bm.map = tex;
@@ -7799,7 +7803,7 @@ async function buildViewer(
       // does not depend on it.
       const near = (liveMesh.get(st.slot)?.userData.stickerCenter as import("three").Vector3 | undefined) ?? null;
       hit = uv1ToSurface(u, v, near, 0.5 / (mk.scale || 1));
-      if (UV_DECAL) uvCut = { u, v, size: 1 / (mk.scale || 1), rot: STICKER_ROT_SIGN * ((st.r ?? 0) * Math.PI) / 180 };
+      if (UV_DECAL) uvCut = { u, v, size: 1 / (mk.scale || 1), rot: STICKER_ROT_SIGN * (((st.r ?? 0) + anchorTurn(mk)) * Math.PI) / 180 };
     } else {
       const l = slotBaseL(st.slot) + clamp(st.x ?? 0, bounds.x[0], bounds.x[1]) * OFFSET_SCALE;
       const h = baseH + clamp(st.y ?? 0, bounds.y[0], bounds.y[1]) * OFFSET_SCALE;
@@ -12986,20 +12990,15 @@ async function buildViewer(
      *
      * Both halves are needed, and they come from different places. Which way is
      * OUT is a fact about the weapon, so it is measured off the surface. Which
-     * way the text READS is authored, so it comes from the angles: their frame's
-     * forward axis, projected into that surface. Measured on the two ends of the
-     * range this must satisfy at once — Deagle 0.986 vertical (down the grip),
-     * AK 0.999 along the barrel.
+     * way the text READS is authored, so it comes from the angles: the forward
+     * vector of their Source QAngle, projected into that surface — Deagle 0.986
+     * vertical (down the grip), AK 0.999 along the barrel. An XYZ Euler of the
+     * negated angles, fitted to those two, read the Glock's 138 degrees over.
      */
     const anchorAngles = picked.anchor.angles;
     const normal = surfaceNormalAt(mod.position);
     if (!asAuthored && normal && anchorAngles.length === 3) {
-      const rad = Math.PI / 180;
-      // Negated XYZ — settled by sweeping every order/permutation/sign against
-      // those two weapons rather than derived from a convention we cannot check.
-      const authored = new THREE.Quaternion().setFromEuler(
-        new THREE.Euler(-anchorAngles[0] * rad, -anchorAngles[1] * rad, -anchorAngles[2] * rad, "XYZ"),
-      );
+      const wanted = new THREE.Vector3(...qangleForward(anchorAngles));
       // A plate on its own BONE reads along that bone as the pose turned it.
       // Every gun's plate rides the body, which the pose leaves square (0.05-0.09
       // degrees), so the angles alone were enough — until the Dual Berettas,
@@ -13010,9 +13009,10 @@ async function buildViewer(
       if (picked.bone) {
         const frames = moduleFrames ?? { xform: poseXform, bones: poseBones };
         const turn = clipRotation(THREE, frames.bones.byName.get(picked.bone), frames.bones.modelQuat);
-        if (turn) authored.premultiply(turn);
+        if (turn) {
+          wanted.applyQuaternion(turn);
+        }
       }
-      const wanted = new THREE.Vector3(0, 0, 1).applyQuaternion(authored);
       const long = wanted.sub(normal.clone().multiplyScalar(wanted.dot(normal)));
       // Degenerate only if the plate reads straight out of the surface, which no
       // shipped anchor does — fall back to the flat-along-the-body orientation.

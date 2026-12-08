@@ -35,7 +35,8 @@ export interface StickerSlot {
   offset: [number, number];
   /** UV magnification: the sticker spans 1/scale UV units. */
   scale: number;
-  /** In-plane rotation. Radians (values top out ~0.19, meaningless as degrees). */
+  /** The anchor's own turn on the unwrap, in turns; a sticker's r is counted from
+   *  it (src/stickerAngle.ts). */
   rotation: number;
   /** Autograph / Team1 / Team2 / Map — souvenir tagging, NOT an ordering. */
   special?: string;

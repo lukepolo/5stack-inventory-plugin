@@ -35,6 +35,7 @@ import { computed, ref, watch, type Ref } from "vue";
 import { fetchStickerGeometry, type StickerBounds, type StickerGroupSpec, type StickerSlot } from "../api";
 import { STICKER_CM, type SavedCraft } from "../stickerCraftsModel";
 import { bodySlots, outlineProjection, projectPoint, projectVector, slotScale, unprojectPoint, type WeaponOutline } from "../outlineTrace";
+import { anchorTurn, turnBetween, wrapDeg } from "../stickerAngle";
 import type { StickerPlacement, ViewerHandle } from "../viewer3d";
 
 /** Where a craft sat on a weapon's chalked outline on the mat: its centre, in
@@ -75,7 +76,8 @@ export type Frame = {
   scale: number;
 };
 /** One sticker bound to a slot: its offset from the group's centre in unwrap
- *  units and its rotation, both before any turn of the whole. */
+ *  units and its angle on the gun (r plus its anchor's turn), both before any
+ *  turn of the whole. */
 export type Member = { slot: number; id: number; image: string; wear: number; ou: number; ov: number; r0: number };
 
 export interface PendingCraft {
@@ -101,8 +103,6 @@ export interface CraftGroup {
 
 
 const round4 = (v: number) => Math.round(v * 1e4) / 1e4;
-/** ±180, in the game's half-degree steps. */
-const wrapDeg = (d: number) => Math.round(((((d + 180) % 360) + 360) % 360 - 180) * 2) / 2;
 
 /** The same anchor choice as moveSticker and the viewer's slotMarkup: this
  *  finish's body, the exact anchor, else the first. */
@@ -151,7 +151,7 @@ export function seat(members: Member[], frame: Frame, cu: number, cv: number, tu
       m,
       x: a ? fit(cu + du - a.offset[0], frame.bounds?.x) : null,
       y: a ? fit(cv + dv - a.offset[1], frame.bounds?.y) : null,
-      r: wrapDeg(m.r0 + turn),
+      r: wrapDeg(m.r0 + turn - anchorTurn(a)),
     };
   });
 }
@@ -184,12 +184,12 @@ export type GunSticker = { slot: number; x: number; y: number; r: number };
 export type GunLayout = { stickers: { x: number; y: number; rot: number }[]; at: { x: number; y: number } | null };
 
 export function gunOnMat(stickers: GunSticker[], slots: StickerSlot[], legacy: boolean, outline?: WeaponOutline | null): GunLayout {
-  // The mat turns clockwise and the game the other way.
-  const turn = (s: GunSticker) => wrapDeg(-s.r);
   if (!stickers.length) {
     return { stickers: [], at: null };
   }
   const frame = frameFrom({ slots, bounds: null }, legacy);
+  // The mat turns clockwise and the game the other way.
+  const turn = (s: GunSticker) => wrapDeg(-(s.r + anchorTurn(frame?.anchorOf(s.slot))));
   if (!frame) {
     const mid = (stickers.length - 1) / 2;
     return { stickers: stickers.map((s, i) => ({ x: r2((i - mid) * (STICKER_CM + 1)), y: 0, rot: turn(s) })), at: null };
@@ -251,20 +251,20 @@ export function useStickerCraftPlacement(o: {
     const at = slots.map((slot) => {
       const st = c.stickers[slot];
       const a = frame.anchorOf(slot);
-      return st?.image && a ? { slot, st, u: a.offset[0] + (st.x ?? 0), v: a.offset[1] + (st.y ?? 0) } : null;
+      return st?.image && a ? { slot, st, a, u: a.offset[0] + (st.x ?? 0), v: a.offset[1] + (st.y ?? 0) } : null;
     });
     if (at.some((p) => !p)) return null;
     const pts = at as NonNullable<(typeof at)[number]>[];
     const cu = pts.reduce((s, p) => s + p.u, 0) / pts.length;
     const cv = pts.reduce((s, p) => s + p.v, 0) / pts.length;
-    const members = pts.map(({ slot, st, u, v }) => ({
+    const members = pts.map(({ slot, st, a, u, v }) => ({
       slot,
       id: st.id,
       image: st.image!,
       wear: st.w ?? 0,
       ou: u - cu,
       ov: v - cv,
-      r0: wrapDeg(st.r ?? 0),
+      r0: wrapDeg((st.r ?? 0) + anchorTurn(a)),
     }));
     return { name, members, frame, cu, cv, turn: 0, linked };
   }
@@ -281,6 +281,7 @@ export function useStickerCraftPlacement(o: {
       ...st,
       x: fit(a.offset[0] + (st.x ?? 0) - b.offset[0], frame.bounds?.x),
       y: fit(a.offset[1] + (st.y ?? 0) - b.offset[1], frame.bounds?.y),
+      r: turnBetween(st.r, a, b),
     };
   }
 
@@ -606,7 +607,7 @@ export function useStickerCraftPlacement(o: {
     // Where the turned sticker stands, which the turn must not move.
     const pu = a.offset[0] + (st.x ?? 0);
     const pv = a.offset[1] + (st.y ?? 0);
-    g.turn = wrapDeg(r - m.r0);
+    g.turn = wrapDeg(r + anchorTurn(a) - m.r0);
     const { du, dv } = turned(m, g.turn);
     g.cu = pu - du;
     g.cv = pv - dv;

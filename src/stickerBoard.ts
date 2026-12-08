@@ -315,8 +315,8 @@ async function stickerMaterial(THREE: typeof ThreeNS, image: string, wear: numbe
     // The glow tints by the sticker's own art. Set now, never later: adding an
     // emissiveMap to a built material recompiles it mid-drag.
     mat.emissiveMap = loaded.tex;
-    inkW = loaded.aspect >= 1 ? 1 : loaded.aspect;
-    inkH = loaded.aspect >= 1 ? 1 / loaded.aspect : 1;
+    inkW = loaded.inkW;
+    inkH = loaded.inkH;
     await applyStickerSfx(THREE, mat, info.sfx, wear, paintTextureUrl, { expandAlpha: loaded.realStickerArt });
   } else {
     mat.color.set(0x55605c);
