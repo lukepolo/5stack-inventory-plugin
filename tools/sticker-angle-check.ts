@@ -38,11 +38,29 @@ const anchors = JSON.parse(readFileSync(new URL("../src/nametagAnchors.json", im
   { knife?: boolean; hd?: { angles: number[] }; legacy?: { angles: number[] } }
 >;
 const r3 = (v: number[]) => v.map((x) => Math.round(x * 1000) / 1000 + 0);
-// Source's forward vector (cos p cos y, cos p sin y, -sin p), through the GLB swizzle
-// (x, y, z) = (source y, source z, source x).
-const sourceForward = ([p = 0, y = 0]: number[]) => {
-  const rad = Math.PI / 180;
-  return [Math.cos(p * rad) * Math.sin(y * rad), -Math.sin(p * rad), Math.cos(p * rad) * Math.cos(y * rad)];
+// A reference built another way: Source composes a QAngle Rz(yaw) * Ry(pitch) * Rx(roll)
+// and faces along the +X it turns to; the GLB node maps Source X->Z, Y->X, Z->Y
+// (placeAttachedModule). Roll is in, so a formula that let it move the forward fails.
+type M3 = number[][];
+const mul = (a: M3, b: M3) => a.map((row) => b[0].map((_, j) => row.reduce((sum, v, k) => sum + v * b[k][j], 0)));
+const turnAbout = (axis: 0 | 1 | 2, deg: number): M3 => {
+  const c = Math.cos((deg * Math.PI) / 180);
+  const s = Math.sin((deg * Math.PI) / 180);
+  const [i, j] = axis === 0 ? [1, 2] : axis === 1 ? [2, 0] : [0, 1];
+  const m = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ];
+  m[i][i] = c;
+  m[i][j] = -s;
+  m[j][i] = s;
+  m[j][j] = c;
+  return m;
+};
+const referenceForward = ([p = 0, y = 0, r = 0]: number[]) => {
+  const m = mul(mul(turnAbout(2, y), turnAbout(1, p)), turnAbout(0, r));
+  return [m[1][0], m[2][0], m[0][0]];
 };
 for (const [model, a] of Object.entries(anchors)) {
   for (const body of ["hd", "legacy"] as const) {
@@ -50,9 +68,14 @@ for (const [model, a] of Object.entries(anchors)) {
     if (a.knife || !at || at.angles.length !== 3) {
       continue;
     }
-    check(`${model} ${body} reads along its QAngle`, r3(qangleForward(at.angles)), r3(sourceForward(at.angles)));
+    check(`${model} ${body} reads along its QAngle`, r3(qangleForward(at.angles)), r3(referenceForward(at.angles)));
   }
 }
+// Worked by hand from the Glock's anchors: pitch -68.8 (hd) and -72.4 (legacy) lift
+// the forward 69 and 72 degrees off the barrel, so the tag reads up the grip, leaning
+// to the muzzle. The XYZ Euler fit read it 138 degrees over, down and back.
+check("the Glock reads up its grip", r3(qangleForward(anchors.glock.hd!.angles)), [0.002, 0.932, 0.361]);
+check("the Glock's legacy model too", r3(qangleForward(anchors.glock.legacy!.angles)), [-0.004, 0.953, 0.302]);
 check("the AK reads along its barrel", Math.abs(qangleForward(anchors.ak47.hd!.angles)[2]) > 0.99, true);
 check("the Deagle reads down its grip", qangleForward(anchors.deagle.hd!.angles)[1] < -0.98, true);
 
