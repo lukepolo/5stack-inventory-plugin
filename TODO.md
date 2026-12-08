@@ -58,6 +58,13 @@ Verify it the same way as the flip: one asymmetric sticker on the Glock's slot 4
 at ROT 0, in game and in the panel. Off by about 45° means the sign (subtract it
 instead).
 
+Then the craft path, as it writes saved items: on the Sticker Crafts mat, drop an
+upright craft onto the Glock's slot 4, save, and inspect it in game. Seating it
+(`seat`), reading a group back off the gun (`groupFromForm`) and showing a gun's
+stickers on the mat (`gunOnMat`) all count the anchor's turn now, so the craft
+should stand upright in game as it did on the mat. Leaning about 22.7° means the
+turn is counted twice or not at all.
+
 ---
 
 ## Loadout presets: sharing, and the delete that reaches builds you can't see
