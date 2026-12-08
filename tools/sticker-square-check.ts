@@ -7,7 +7,8 @@
 // it to its ink and stretching that over the square drew every sticker with a
 // margin too big: Quick Peek's eye covers about a fifth of its square. The inventory
 // icon's padding is arbitrary, so the icon is still cut to its ink.
-import { stickerSquare } from "../src/stickerSquare.ts";
+import { readFileSync } from "node:fs";
+import { backingCard, stickerSquare } from "../src/stickerSquare.ts";
 
 let failures = 0;
 function check(label: string, got: unknown, want: unknown) {
@@ -49,6 +50,31 @@ const icon = stickerSquare(512, 384, { minX: 59, minY: 0, maxX: 452, maxY: 340 }
 check("the icon's source box is its ink", [icon.x, icon.y, icon.w, icon.h], [59, 0, 394, 341]);
 const art = stickerSquare(512, 512, { minX: 205, minY: 205, maxX: 306, maxY: 306 }, true);
 check("real art's source box is the whole texture", [art.x, art.y, art.w, art.h], [0, 0, 512, 512]);
+
+check("the backing card is the ink's size, cut from the middle of its print", backingCard(0.5, 0.25), {
+  w: 0.5,
+  h: 0.25,
+  offsetX: 0.25,
+  offsetY: 0.375,
+});
+check("a sliver of ink still gets a card", backingCard(0, 1), { w: 0.01, h: 1, offsetX: 0.495, offsetY: 0 });
+
+// The single-sticker view sizes its card and cuts the print from the loader's ink in
+// one place: a card built from names of its own once read two that no longer existed.
+const viewer = readFileSync(new URL("../src/viewer3d.ts", import.meta.url), "utf8");
+const from = viewer.indexOf("const loaded = await loadStickerTexture(image);");
+const to = viewer.indexOf("await applyStickerSfx(", from);
+const single = from >= 0 && to > from ? viewer.slice(from, to) : "";
+check(
+  "the single-sticker view takes its card from backingCard",
+  [
+    single.includes("const card = backingCard(loaded.inkW, loaded.inkH);"),
+    single.includes("backing.scale.set(card.w, card.h, 1);"),
+    single.includes("tex.repeat.set(card.w, card.h);"),
+    single.includes("tex.offset.set(card.offsetX, card.offsetY);"),
+  ],
+  [true, true, true, true],
+);
 
 if (failures) {
   console.error(`\n${failures} sticker square check(s) failed`);

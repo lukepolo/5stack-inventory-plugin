@@ -30,3 +30,13 @@ export function stickerSquare(width: number, height: number, ink: InkBox, realSt
   const inkH = (2 * Math.max(cy - ink.minY, ink.maxY + 1 - cy)) / side;
   return { x, y, w, h, sx, sy, side, inkW: Math.min(1, inkW), inkH: Math.min(1, inkH) };
 }
+
+/**
+ * The backing card under a sticker: the ink's size, floored so a sliver of ink still
+ * gets a card, and the middle of the card's print at those proportions.
+ */
+export function backingCard(inkW: number, inkH: number) {
+  const w = Math.max(inkW, 0.01);
+  const h = Math.max(inkH, 0.01);
+  return { w, h, offsetX: (1 - w) / 2, offsetY: (1 - h) / 2 };
+}

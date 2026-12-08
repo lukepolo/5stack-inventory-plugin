@@ -41,7 +41,7 @@ import {
   worldToCharmDir,
 } from "./charmPhysics";
 import { applyStickerMask, applyStickerSfx, setStickerWear, type StickerHoloLive, type StickerSfx } from "./stickerShader";
-import { stickerSquare } from "./stickerSquare";
+import { backingCard, stickerSquare } from "./stickerSquare";
 import { anchorTurn } from "./stickerAngle";
 import { createStickerGlow } from "./stickerGlow";
 import { compositeGlove, gloveLegacySeedMoves, loadGlovePaintDef } from "./gloveComposite";
@@ -4881,7 +4881,8 @@ async function buildViewer(
       // squashed the square and stretched every wide sticker — the Sticker
       // Crafts mat had the same bug. Only the backing card hugs the ink.
     }
-    backing.scale.set(Math.max(loaded.inkW, 0.01), Math.max(loaded.inkH, 0.01), 1);
+    const card = backingCard(loaded.inkW, loaded.inkH);
+    backing.scale.set(card.w, card.h, 1);
     if (info.sfx?.backing) {
       const cached = await loadTexture(paintTextureUrl(info.sfx.backing)).catch(() => null);
       if (cached) {
@@ -4890,8 +4891,8 @@ async function buildViewer(
         // as in dressDecalGroup, so the cached texture is left as it was.
         const tex = cached.clone();
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.repeat.set(inkX, inkY);
-        tex.offset.set((1 - inkX) / 2, (1 - inkY) / 2);
+        tex.repeat.set(card.w, card.h);
+        tex.offset.set(card.offsetX, card.offsetY);
         tex.needsUpdate = true;
         const bm = backing.material as import("three").MeshStandardMaterial;
         bm.map = tex;
