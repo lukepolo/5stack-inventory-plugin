@@ -53,6 +53,33 @@ check(
   true,
 );
 check("the art is never the drag source", /<ItemArt\b[^>]*\bdraggable="false"/.test(cellVue), true);
+// Every other picture in the cell, sticker and charm thumbnails among them: pressed on
+// one, the browser dragged it instead of the cell. draggable="false" keeps their titles
+// on hover, where pointer-events: none would not.
+const imagesInCell: string[] = [];
+const seen = new Set<string>();
+const walk = (file: string) => {
+  if (seen.has(file)) {
+    return;
+  }
+  seen.add(file);
+  const src = read(`src/components/${file}`);
+  if (file !== "ItemArt.vue") {
+    for (const tag of src.match(/<img\b[^>]*>/g) ?? []) {
+      imagesInCell.push(`${file}: ${/\bdraggable="false"/.test(tag) ? "held" : "drags"}`);
+    }
+  }
+  for (const [, child] of src.matchAll(/from "\.\/(\w+\.vue)"/g)) {
+    walk(child);
+  }
+};
+walk("LoadoutCell.vue");
+check(
+  "no picture in the cell is a drag source of its own",
+  imagesInCell.filter((i) => i.endsWith("drags")),
+  [],
+);
+check("the badges' thumbnails are among those checked", imagesInCell.some((i) => i.startsWith("ItemBadges.vue")), true);
 
 if (failures) {
   console.error(`\n${failures} loadout drag check(s) failed`);
