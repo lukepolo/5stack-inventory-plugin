@@ -94,6 +94,7 @@ const overflow = computed(() => Math.max(0, attachments.value.length - props.max
         :src="a.image ?? undefined"
         :title="a.name ?? undefined"
         alt=""
+        draggable="false"
         :class="
           a.kind === 'charm'
             ? compact

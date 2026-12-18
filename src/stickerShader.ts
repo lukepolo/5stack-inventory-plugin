@@ -267,8 +267,8 @@ vec3 stkSparkle(vec3 R) {
  * The UV every effect texture is read at — the GAME's texture space, not the
  * decal's.
  *
- * The decal's map is not the game's texture: loadStickerTexture crops the art
- * to its ink, re-squares it and flips it upright for upload. The mask, relief,
+ * The decal's map is not the game's texture: loadStickerTexture crops an icon
+ * to its ink, re-squares it and flips any art upright for upload. The mask, relief,
  * scratches and spectrum are the game's own files, full-size and unflipped, so
  * reading them at the map's UV put every effect upside down and shifted by the
  * crop. On a rainbow foil that is invisible; on a lenticular, whose mask draws

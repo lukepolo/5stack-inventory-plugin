@@ -210,6 +210,7 @@ defineEmits<{
         v-if="image"
         :inst="inst"
         :image="image"
+        draggable="false"
         :class="cn('max-h-full max-w-full object-contain transition-transform duration-200 ease-out group-hover:scale-105', fadeArt && ART_FADE_B, dim && 'opacity-60')"
       />
       <span v-else class="text-f10 uppercase text-muted-foreground/50">{{ fallback }}</span>

@@ -88,6 +88,15 @@ jobs:
       - name: Inspect link round-trips
         run: npm run check:inspect
 
+      - name: A pasted inspect code reads back, and anything else is refused
+        run: npm run check:inspect-decode
+
+      - name: A gun's stickers land on the Sticker Crafts mat and go back unchanged
+        run: npm run check:gun-on-mat
+
+      - name: Undo after opening a craft puts the whole mat back, and a closed import never lands
+        run: npm run check:mat-open
+
       - name: StatTrak digits match the shader
         run: npm run check:stattrak
 
@@ -171,6 +180,15 @@ jobs:
 
       - name: Zoom stays under the pointer and the 3D loading pill sits under the picture
         run: npm run check:spotlight
+
+      - name: A loadout swap preview holds still and drags from the cell, not its art
+        run: npm run check:loadout-drag
+
+      - name: The game's sticker art is drawn whole, margin and all
+        run: npm run check:sticker-square
+
+      - name: A sticker counts its anchor's turn and a name tag reads along its QAngle
+        run: npm run check:sticker-angle
 
   # NOT in the job above: tools/charmsim-check.ts needs a directory of
   # *.phys.json from the extracted CS2 assets, which no clean runner has. Run it

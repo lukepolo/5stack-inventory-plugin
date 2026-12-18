@@ -75,7 +75,7 @@ export interface LoadoutGridProps {
   onCellDragStart: (pos: string, e: DragEvent) => void;
   onCellDragEnd: () => void;
   onCellDragOver: (pos: string, e: DragEvent) => void;
-  onCellDragLeave: (pos: string) => void;
+  onCellDragLeave: (pos: string, e: DragEvent) => void;
   onCellDrop: (pos: string) => void;
   /** Long-press to open a slot menu, DELEGATED from the container rather than
    *  bound per cell — see composables/useSlotLongPress.ts. */
@@ -394,7 +394,7 @@ const memoKey = (v: unknown) => JSON.stringify(v);
                   @dragstart="onCellDragStart(cell.pos, $event)"
                   @dragend="onCellDragEnd"
                   @dragover="onCellDragOver(cell.pos, $event)"
-                  @dragleave="onCellDragLeave(cell.pos)"
+                  @dragleave="onCellDragLeave(cell.pos, $event)"
                   @drop.prevent="onCellDrop(cell.pos)"
                   @focus="cellActions(cell.pos).focus()"
                   @view3d="cellActions(cell.pos).view3d()"

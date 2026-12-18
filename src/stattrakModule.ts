@@ -296,6 +296,17 @@ export function stattrakTransform(anchor: StatTrakAnchor): {
   };
 }
 
+/**
+ * The way an attachment faces, in GLB axes: the forward vector of its Source QAngle
+ * [pitch, yaw, roll], composed as placeAttachedModule's `sourceAngles` does. Roll
+ * turns about it, so it does not move it.
+ */
+export function qangleForward(angles: number[]): [number, number, number] {
+  const rad = Math.PI / 180;
+  const [p = 0, y = 0] = angles;
+  return [Math.cos(p * rad) * Math.sin(y * rad), -Math.sin(p * rad), Math.cos(p * rad) * Math.cos(y * rad)];
+}
+
 export interface StatTrakAnchorSet {
   hd?: StatTrakAnchor;
   legacy?: StatTrakAnchor;
