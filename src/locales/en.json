@@ -224,7 +224,8 @@
     },
     "badges": {
       "stattrak_kills": "StatTrak™ — {kills} kills",
-      "souvenir": "Souvenir"
+      "souvenir": "Souvenir",
+      "case": "Won from a case"
     },
     "specs": {
       "nametag": "Name tag",
@@ -290,6 +291,15 @@
       "importPartial": "Imported {count} of {total}. {skipped} couldn't be read.",
       "opened": "Opened “{name}”",
       "openedCopy": "Opened a copy of “{name}”"
+    },
+    "presets": {
+      "cases_name": "Cases",
+      "cases_hint": "Skins won from cases land here. Only those skins fit this loadout.",
+      "cases_only": "Only skins won from cases fit the Cases loadout."
+    },
+    "editor": {
+      "case_tip": "Won from a case (read-only)",
+      "case_read_only_tip": "Won from a case and read-only: craft your own copy of it"
     }
   }
 }

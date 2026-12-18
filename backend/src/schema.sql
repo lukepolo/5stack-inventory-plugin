@@ -20,7 +20,7 @@ ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS stickers jsonb;   -- 
 ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS charm_id integer; -- keychain item id
 ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS patches jsonb;    -- up to 3 patch item ids (agents)
 ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS stattrak_count integer NOT NULL DEFAULT 0;
-ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS origin text NOT NULL DEFAULT 'crafted'; -- crafted | steam | copied
+ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS origin text NOT NULL DEFAULT 'crafted'; -- crafted | steam | copied | case
 ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS steam_asset_id text; -- Steam asset id for import dedupe
 ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS charm_offset jsonb;  -- {x,y,z} keychain placement
 -- A placed Sticker Craft: {name, slots, linked}, the sticker slots that move and
@@ -301,6 +301,92 @@ CREATE TABLE IF NOT EXISTS inventory.player_settings (
   steam_id bigint PRIMARY KEY,
   grid_in_game boolean NOT NULL DEFAULT false,
   updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- ---- Cases plugin ------------------------------------------------------------
+-- An optional cases plugin grants and removes skins through /internal/cases
+-- (backend/src/cases.ts). Without that plugin nothing below is ever written.
+
+-- A case-won item (origin 'case') is minted only by the grant, which sets
+-- inventory.case_mint inside its own transaction. After that the row is
+-- read-only: only the kill counter may move, and wear or seed may only be
+-- cleared by the boot repair (dropImpossibleScalars). Deleting it stays allowed.
+CREATE OR REPLACE FUNCTION inventory.guard_case_items() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.origin = 'case' AND current_setting('inventory.case_mint', true) IS DISTINCT FROM 'on' THEN
+      RAISE EXCEPTION 'Only a case opening can add a case item' USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF (OLD.origin = 'case' OR NEW.origin = 'case') AND (
+       (to_jsonb(NEW) - 'stattrak_count' - 'wear' - 'seed')
+         IS DISTINCT FROM (to_jsonb(OLD) - 'stattrak_count' - 'wear' - 'seed')
+    OR (NEW.wear IS NOT NULL AND NEW.wear IS DISTINCT FROM OLD.wear)
+    OR (NEW.seed IS NOT NULL AND NEW.seed IS DISTINCT FROM OLD.seed)
+  ) THEN
+    RAISE EXCEPTION 'Case items cannot be changed' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE TRIGGER guard_case_items BEFORE INSERT OR UPDATE ON inventory.owned_items
+  FOR EACH ROW EXECUTE FUNCTION inventory.guard_case_items();
+
+-- The "Cases" preset: one per player, made by the first grant. It holds only
+-- case-won items and does not count toward the preset limit.
+ALTER TABLE inventory.loadout_presets ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'normal';
+CREATE UNIQUE INDEX IF NOT EXISTS loadout_presets_cases_idx
+  ON inventory.loadout_presets (steam_id) WHERE kind = 'cases';
+
+-- Backstop for every write path: a slot of the Cases preset (live or parked)
+-- must point at a case-won item of the same player. During a preset switch no
+-- preset is active, so the live rows pass through unchecked there.
+CREATE OR REPLACE FUNCTION inventory.guard_cases_slots() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  owner bigint;
+BEGIN
+  IF TG_TABLE_NAME = 'loadout' THEN
+    IF NOT EXISTS (
+      SELECT 1 FROM inventory.loadout_presets
+       WHERE steam_id = NEW.steam_id AND active AND kind = 'cases'
+    ) THEN
+      RETURN NEW;
+    END IF;
+    owner := NEW.steam_id;
+  ELSE
+    SELECT steam_id INTO owner FROM inventory.loadout_presets
+     WHERE id = NEW.preset_id AND kind = 'cases';
+    IF owner IS NULL THEN
+      RETURN NEW;
+    END IF;
+  END IF;
+  IF NEW.item_instance_id IS NULL OR NOT EXISTS (
+    SELECT 1 FROM inventory.owned_items
+     WHERE id = NEW.item_instance_id AND steam_id = owner AND origin = 'case'
+  ) THEN
+    RAISE EXCEPTION 'Only case-won items fit the Cases loadout' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE TRIGGER guard_cases_slots BEFORE INSERT OR UPDATE ON inventory.loadout
+  FOR EACH ROW EXECUTE FUNCTION inventory.guard_cases_slots();
+CREATE OR REPLACE TRIGGER guard_cases_slots BEFORE INSERT OR UPDATE ON inventory.loadout_preset_slots
+  FOR EACH ROW EXECUTE FUNCTION inventory.guard_cases_slots();
+
+-- One row per grant or remove call, keyed by the caller's ref, so a retry
+-- answers with the first result instead of acting twice.
+CREATE TABLE IF NOT EXISTS inventory.case_ops (
+  op text NOT NULL,
+  ref text NOT NULL,
+  steam_id bigint NOT NULL,
+  catalog_id integer,
+  instance_id bigint NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (op, ref)
 );
 
 -- ---- Market prices ---------------------------------------------------------

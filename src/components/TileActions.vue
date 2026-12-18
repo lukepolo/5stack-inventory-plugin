@@ -100,7 +100,7 @@ const ICON = computed(() => (props.stage ? "h-3.5 w-3.5" : props.compact ? "h-2.
     <span
       v-if="readOnly && !stage"
       :class="BTN"
-      :title="tr('inventory.actions.duplicate', 'Synced from Steam and read-only — craft your own copy of it')"
+      :title="inst?.origin === 'case' ? tr('inventory.editor.case_read_only_tip', 'Won from a case and read-only: craft your own copy of it') : tr('inventory.actions.duplicate', 'Synced from Steam and read-only — craft your own copy of it')"
       @click.stop="emit('duplicate')"
     ><Copy :class="ICON" /></span>
     <span v-else-if="canEditItem && !stage" :class="BTN" :title="tr('inventory.actions.edit', 'Edit item')" @click.stop="emit('edit')"><Pencil :class="ICON" /></span>
