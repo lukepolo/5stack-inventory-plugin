@@ -5,7 +5,6 @@
 // App.vue so the loadout grid, the picker sheet, the drag/drop rules and the
 // inventory rail all read the same definitions instead of re-deriving them.
 import type { InventoryItem, Team } from "./api";
-import { isReadOnly } from "./itemVisuals";
 import { GRID_DEFAULTS, resolveGrid } from "../backend/src/loadoutGrid.ts";
 
 /** A brand-new item is factory-new until someone says otherwise. */
@@ -87,7 +86,7 @@ export const categoryOf = (i: InventoryItem): string =>
 export const prettyModel = (m: string) =>
   m.split("_").map((w) => (w.length <= 3 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1))).join(" ");
 export const matchesOrigin = (i: InventoryItem, f: OriginFilter) =>
-  f === "all" || (f === "steam" ? isReadOnly(i) : !isReadOnly(i));
+  f === "all" || (f === "steam" ? i.origin === "steam" : i.origin !== "steam");
 export function catsForPos(pos: string): string[] {
   if (pos === "sp" || /^p/.test(pos)) return ["secondary"];
   if (/^m/.test(pos)) return ["smg", "heavy"];

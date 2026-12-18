@@ -19,7 +19,7 @@
 // Desktop only. Compact keeps its name-button + bottom sheet: hover-revealed
 // tools don't exist on touch, and a 486px popover has nowhere to go on a phone.
 import { computed, nextTick, ref, watch } from "vue";
-import { Loader2, MoreHorizontal, Plus, Copy } from "lucide-vue-next";
+import { Loader2, MoreHorizontal, Plus, Copy, Package } from "lucide-vue-next";
 import PriceTag from "./PriceTag.vue";
 import ItemArt from "./ItemArt.vue";
 import { Z } from "../zLayers";
@@ -67,7 +67,9 @@ const emit = defineEmits<{
  *  grid draws. The meter is "how much of THAT grid is filled", nothing else. */
 const GUN_SLOTS = 15;
 const SIDES: Team[] = ["CT", "T"];
-const full = computed(() => props.presets.length >= props.limit);
+/** The Cases loadout sits outside the limit. */
+const counted = computed(() => props.presets.filter((p) => !p.cases).length);
+const full = computed(() => counted.value >= props.limit);
 
 /* Geometry. Three cards across at the width a name, a meter and a figure need;
    clamped to the viewport so a header near the right edge doesn't push the deck
@@ -109,6 +111,8 @@ function setInput(el: unknown) {
 function onCardMenu(e: MouseEvent | KeyboardEvent, id: string) {
   if (!props.canEdit) return;
   e.preventDefault();
+  // The Cases card has nothing to manage: no rename, no delete.
+  if (props.presets.find((p) => p.id === id)?.cases) return;
   e.stopPropagation();
   // Keyboard has no cursor: anchor the menu under the ··· itself.
   const at =
@@ -222,11 +226,14 @@ const FOOT_ROW =
                 @blur="commit"
               />
               <span v-else class="min-w-0 flex-1 truncate text-f11 font-semibold uppercase tracking-wider">{{ p.name }}</span>
+              <span v-if="p.cases" class="flex-none text-muted-foreground" title="Skins won from cases">
+                <Package class="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
               <!-- The door to this card's menu. Hover-revealed: five of these
                    at rest would be five buttons competing with the cards they
                    sit on. Right-click on the card is the same door. -->
               <span
-                v-if="canEdit"
+                v-if="canEdit && !p.cases"
                 role="button"
                 tabindex="0"
                 class="-my-1 -mr-1 grid h-5 w-5 flex-none place-items-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-[hsl(var(--tac-amber,33_94%_58%)/0.18)] hover:text-[hsl(var(--tac-amber,33_94%_58%))] focus-visible:opacity-100 group-hover:opacity-100"
@@ -299,7 +306,7 @@ const FOOT_ROW =
           <span v-else class="px-2.5 py-1.5 text-f11 leading-relaxed text-muted-foreground">
             {{ limit }} loadouts is the limit — delete one to make room.
           </span>
-          <span class="ml-auto text-f9 uppercase tracking-cs4 text-muted-foreground/50">{{ presets.length }}/{{ limit }}</span>
+          <span class="ml-auto text-f9 uppercase tracking-cs4 text-muted-foreground/50">{{ counted }}/{{ limit }}</span>
         </div>
       </div>
     </div>

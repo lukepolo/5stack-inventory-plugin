@@ -322,7 +322,7 @@ export interface InventoryItem {
   slot: string | null;
   item: CatalogItem | null;
   equipped: { team: Team; slot: string }[];
-  origin?: "crafted" | "steam" | "copied";
+  origin?: "crafted" | "steam" | "copied" | "case";
   /** This item's own market price. Summing this column across an inventory
    *  counts every thing exactly once — an applied sticker is its own row here
    *  as well as a line on the weapon it sits on. */
@@ -1709,6 +1709,9 @@ export interface LoadoutPreset {
   active: boolean;
   /** Filled slots across both teams — what the compact switcher shows under the name. */
   slots: number;
+  /** The Cases loadout: made by a cases plugin, holds only case-won skins, can't
+   *  be renamed or deleted and doesn't count toward the limit. */
+  cases?: boolean;
 }
 
 /** One thumb in a preset deck card's hand — derived client-side from a build's

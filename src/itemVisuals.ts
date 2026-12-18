@@ -172,9 +172,10 @@ export function itemName(
   return item.altName ? `${base} (${item.altName})` : base;
 }
 
-// Steam imports mirror a real inventory, so the backend rejects edits to them
-// (POST /api/inventory/:id). The UI offers "duplicate to edit" instead.
-export const isReadOnly = (i: InventoryItem) => i.origin === "steam";
+// Steam imports mirror a real inventory and case skins are what a case gave, so
+// the backend rejects edits to both (POST /api/inventory/:id). The UI offers
+// "duplicate to edit" instead.
+export const isReadOnly = (i: InventoryItem) => i.origin === "steam" || i.origin === "case";
 
 // Which cs2-lib types we can actually put on screen in 3D. Music kits and
 // graffiti have no 3D form at all; offering a button that silently falls back
