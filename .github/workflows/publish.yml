@@ -54,11 +54,81 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ env.CHANNEL }}
             ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ env.TAG_PREFIX }}${{ github.sha }}
+      # Deletes only versions nothing current points at. delete-package-versions
+      # counted each platform image as its own version, so it deleted images a kept
+      # tag still listed. The registry is read first to keep every manifest a kept
+      # tag's index lists.
       - name: Delete old package versions
         if: github.ref == 'refs/heads/main'
-        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE: ${{ matrix.image }}
         with:
-          package-name: ${{ matrix.image }}
-          package-type: container
-          min-versions-to-keep: 9
-          ignore-versions: '^buildcache'
+          script: |
+            const owner = context.repo.owner;
+            const registryOwner = owner.toLowerCase();
+            const pkg = process.env.PACKAGE;
+            const keepNewest = 9;
+            const minAgeDays = 7;
+            const pinned = /^(latest|beta|buildcache.*)$/;
+            const versions = await github.paginate(github.rest.packages.getAllPackageVersionsForPackageOwnedByUser, {
+              package_type: "container",
+              package_name: pkg,
+              username: owner,
+              per_page: 100,
+            });
+            const tagsOf = (v) => v.metadata?.container?.tags || [];
+            const tagged = versions
+              .filter((v) => tagsOf(v).length > 0)
+              .sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
+            const roots = new Set([
+              ...tagged.slice(0, keepNewest).map((v) => v.name),
+              ...tagged.filter((v) => tagsOf(v).some((t) => pinned.test(t))).map((v) => v.name),
+            ]);
+            const basic = Buffer.from(`x:${process.env.GHCR_TOKEN}`).toString("base64");
+            const tokenResponse = await fetch(`https://ghcr.io/token?scope=repository:${registryOwner}/${pkg}:pull&service=ghcr.io`, {
+              headers: { Authorization: `Basic ${basic}` },
+            });
+            if (!tokenResponse.ok) {
+              core.setFailed(`could not get a registry token: ${tokenResponse.status}`);
+              return;
+            }
+            const { token } = await tokenResponse.json();
+            const keep = new Set(roots);
+            for (const digest of roots) {
+              const response = await fetch(`https://ghcr.io/v2/${registryOwner}/${pkg}/manifests/${digest}`, {
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  Accept: [
+                    "application/vnd.oci.image.index.v1+json",
+                    "application/vnd.docker.distribution.manifest.list.v2+json",
+                    "application/vnd.oci.image.manifest.v1+json",
+                    "application/vnd.docker.distribution.manifest.v2+json",
+                  ].join(", "),
+                },
+              });
+              if (!response.ok) {
+                core.setFailed(`could not read ${pkg}@${digest} (${response.status}); deleting nothing`);
+                return;
+              }
+              const manifest = await response.json();
+              for (const child of manifest.manifests || []) {
+                keep.add(child.digest);
+              }
+            }
+            const cutoff = Date.now() - minAgeDays * 24 * 60 * 60 * 1000;
+            let deleted = 0;
+            for (const v of versions) {
+              if (keep.has(v.name) || new Date(v.updated_at).getTime() > cutoff) {
+                continue;
+              }
+              await github.rest.packages.deletePackageVersionForUser({
+                package_type: "container",
+                package_name: pkg,
+                username: owner,
+                package_version_id: v.id,
+              });
+              deleted++;
+            }
+            core.info(`${pkg}: kept ${keep.size} referenced versions, deleted ${deleted} older than ${minAgeDays} days`);
