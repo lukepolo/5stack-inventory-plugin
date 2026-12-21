@@ -1,4 +1,4 @@
-# Correctness checks. Deliberately SEPARATE from build.yml: that workflow pushes
+# Correctness checks. Deliberately SEPARATE from publish.yml: that workflow pushes
 # images to ghcr and needs `packages: write`, which a pull request from a fork
 # cannot have. Splitting them is what lets these run on every PR.
 #
