@@ -7,8 +7,12 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: build
+  group: build-${{ github.ref_name }}
   cancel-in-progress: true
+
+env:
+  CHANNEL: ${{ github.ref_name == 'main' && 'latest' || 'beta' }}
+  TAG_PREFIX: ${{ github.ref_name != 'main' && 'beta-' || '' }}
 
 permissions:
   contents: read
@@ -48,9 +52,10 @@ jobs:
           cache-from: type=registry,ref=ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:buildcache
           cache-to: type=registry,ref=ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:buildcache,mode=max
           tags: |
-            ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:latest
-            ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ env.CHANNEL }}
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ env.TAG_PREFIX }}${{ github.sha }}
       - name: Delete old package versions
+        if: github.ref == 'refs/heads/main'
         uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
         with:
           package-name: ${{ matrix.image }}
