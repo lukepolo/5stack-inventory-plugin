@@ -22,6 +22,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         include:
           - image: 5stack-inventory-plugin-frontend
@@ -57,7 +58,7 @@ jobs:
       # Deletes only versions nothing current points at. delete-package-versions
       # counted each platform image as its own version, so it deleted images a kept
       # tag still listed. The registry is read first to keep every manifest a kept
-      # tag's index lists.
+      # tag's index lists, including tags kept only for being under 7 days old.
       - name: Delete old package versions
         if: github.ref == 'refs/heads/main'
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
@@ -79,12 +80,14 @@ jobs:
               per_page: 100,
             });
             const tagsOf = (v) => v.metadata?.container?.tags || [];
+            const cutoff = Date.now() - minAgeDays * 24 * 60 * 60 * 1000;
             const tagged = versions
               .filter((v) => tagsOf(v).length > 0)
               .sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
             const roots = new Set([
               ...tagged.slice(0, keepNewest).map((v) => v.name),
               ...tagged.filter((v) => tagsOf(v).some((t) => pinned.test(t))).map((v) => v.name),
+              ...tagged.filter((v) => new Date(v.updated_at).getTime() > cutoff).map((v) => v.name),
             ]);
             const basic = Buffer.from(`x:${process.env.GHCR_TOKEN}`).toString("base64");
             const tokenResponse = await fetch(`https://ghcr.io/token?scope=repository:${registryOwner}/${pkg}:pull&service=ghcr.io`, {
@@ -117,7 +120,6 @@ jobs:
                 keep.add(child.digest);
               }
             }
-            const cutoff = Date.now() - minAgeDays * 24 * 60 * 60 * 1000;
             let deleted = 0;
             for (const v of versions) {
               if (keep.has(v.name) || new Date(v.updated_at).getTime() > cutoff) {
