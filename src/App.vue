@@ -10137,7 +10137,7 @@ watch([crumbTrail, () => props.path], ([trail]) => props.setCrumb?.(trail), { im
       // negative margin lets us paint there, but this height is fixed, so
       // without matching it the app would just stop 16px short and leave the
       // gap along the bottom edge. Keep the two in step.
-      embedMode ? (isCompact && view === 'grid' ? 'min-h-[max(70dvh,480px)]' : 'h-[70dvh] min-h-[480px]') : 'h-[calc(100dvh-6rem+0.25rem)] sm:h-[calc(100dvh-6rem+1rem)]',
+      embedMode ? (isCompact && view === 'grid' && !loading ? 'min-h-[max(70dvh,480px)]' : 'h-[70dvh] min-h-[480px]') : 'h-[calc(100dvh-6rem+0.25rem)] sm:h-[calc(100dvh-6rem+1rem)]',
       !isCompact && !embedMode && 'min-h-[560px]',
       docked && '!max-w-none',
     ]"
