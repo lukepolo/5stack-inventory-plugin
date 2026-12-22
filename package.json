@@ -22,6 +22,7 @@
     "check:prices": "node --experimental-strip-types tools/price-coverage.ts",
     "check:sfc": "node tools/sfc-parse-check.mjs",
     "check:schema": "node tools/schema-lint.mjs",
+    "check:schema-restart": "node --experimental-strip-types tools/schema-restart-check.ts",
     "check:extract-shards": "node tools/extract-shards-check.mjs",
     "check:glb-source-space": "node tools/glb-source-space-check.mjs",
     "check:i18n": "node --experimental-strip-types tools/i18n-check.ts",
