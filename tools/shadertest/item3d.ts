@@ -652,7 +652,7 @@ async function flat() {
   line(`paletteIdx=${JSON.stringify(def.vec.g_vPatternPaletteIndices ?? null)}`, "dim");
   for (const k of ["g_fDetailMetalness", "g_fDamageMetalness", "g_fDetailRoughnessContrast",
                    "g_fDetailRoughnessBrightness", "g_fDetailBlackPoint",
-                   "g_fDetailBlackPointCompensation", "g_fDetailScale", "g_vDamageLevels1"]) {
+                   "g_fDetailScale", "g_vDamageLevels1"]) {
     const v = (def.layer as Record<string, number[]>)[k] ?? def.vec[k];
     line(`  ${k} = ${JSON.stringify(v ?? null)}`, "dim");
   }
@@ -692,7 +692,7 @@ async function flat() {
   // out from under whatever else is mounted.
   const gl = new three.WebGLRenderer({ antialias: false, alpha: true, preserveDrawingBuffer: true });
   gl.setSize(512, 512);
-  const comp = await compositeGlove(three, gl, def, { wear: Number(params.get("wear") ?? 0), size: 1024 });
+  const comp = await compositeGlove(three, gl, def, { wear: Number(params.get("wear") ?? 0), size: 1024, debug: true });
   if (!comp) {
     line("compositeGlove returned null", "fail");
     gl.dispose();

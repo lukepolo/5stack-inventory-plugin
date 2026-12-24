@@ -4969,18 +4969,8 @@ async function buildViewer(
   if (kind === "glove" && opts?.paintMaterial) {
     try {
       const def = await loadGlovePaintDef(opts.paintMaterial);
-      // ONE composite, not one per hand.
-      //
-      // The two gloves share a single unwrap spanning u in [-1,1] — the right
-      // hand positive, the left negative — and the render target is sampled with
-      // MirroredRepeat, so u = -0.3 already lands on 0.3. The mirroring the left
-      // hand needs is therefore done BY THE SAMPLER. Baking a second, flipped
-      // copy for it flipped it twice, which is why the snake emblem came out on
-      // the palm instead of the back of the hand.
-      //
-      // (g_fFlipFixup exists in the shader because it evaluates per-pixel at the
-      // real, possibly-negative u and has to stop the print mirroring with the
-      // surface. A baked texture gets that for free.)
+      // ONE composite for both hands: they share an unwrap, u 0 to 1 the right
+      // and -1 to 0 the left.
       // csgo_customglove.vfx carries TWO parameter generations and a finish uses
       // one or the other: 73 the g_tDetail/g_tLayerMask set, 22 the
       // g_tSubstrate/g_tSurface set. Each loader answers null for the other's

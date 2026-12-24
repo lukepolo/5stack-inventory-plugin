@@ -241,6 +241,8 @@ set -euo pipefail
 # texture channels and csgo_weapon.vfx does not use them raw: Charm | Sasquatch
 # authors its eyes metalness 1 but declares g_vMetalnessRemapRange [0, 0.5], and
 # its roughness channel (max 0.51) is scaled by brightness 1.9 / contrast 0.7.
+# v43 (2026-12-23): no new assets. The glove painter changed, so stored cards
+# have to be drawn again.
 # v42 (2026-12-08): no pipeline change. cs2-lib 9.10.0 -> 9.11.0 (Singapore 2026)
 # adds 1,591 items, stickers, charms, graffiti, coins and music kits, and renames
 # the hash on 66 of 200 model paths and 1,075 material paths, so a mount
@@ -357,7 +359,7 @@ set -euo pipefail
 # so resolving the model from the item's image name found nothing for them and
 # they rendered as flat art. The named materials ride the paint chain, so their
 # textures land alongside every other one.
-EXTRACT_VERSION=42
+EXTRACT_VERSION=43
 
 # Default is the node's CS2 dedicated-server install — the same tree the
 # game-server pods mount, present on every 5stack game node. Its root IS the
