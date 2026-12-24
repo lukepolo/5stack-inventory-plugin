@@ -15,7 +15,7 @@
  *
  * WHY MULTI-PASS
  * --------------
- * The shader samples 21 distinct textures. WebGL2 guarantees only 16 texture
+ * The shader samples 22 distinct textures. WebGL2 guarantees only 16 texture
  * units, and this codebase has already been bitten by that — a 17th sampler in
  * the weapon compositor made every skin render black with a single console line.
  *
@@ -60,17 +60,9 @@
  *   the glove's equivalent of the weapon compositor's "albedo levels", and
  *   without it the palette renders flat.
  *
- * STILL APPROXIMATE — the surface, not the colour
- *   1. The NORMAL blend is a guess: `n + detailNormal*0.7 + damageNormal*damage`,
- *      and g_fDetailNormalContrast (1.6 on Jade, per layer) is not applied at
- *      all. This is why a glove reads flatter than the game — the leather grain
- *      and the shading around studs live here. Next thing to fix.
- *   2. The wear chain skips the 4-tap damage-edge search, so high floats read
- *      softer than the game. Shape right, edge detail not.
- *   3. The resolve pass uses layer 1's g_fDetailScale for the whole family. On
- *      the finishes measured they agree closely (2.0-2.8), so this is cheap and
- *      near-exact — but it IS a consequence of the multi-pass split, since a
- *      per-texel scale cannot be resolved ahead of the blend.
+ * STILL APPROXIMATE
+ *   Both hands use the same pattern roll; the game has a second roll for the
+ *   other hand (g_nRandomSeedAlt), whose seed is not known here.
  */
 import type * as ThreeNS from "three";
 import { paintFetch, paintTextureUrl, texXform } from "./paintComposite";
@@ -267,8 +259,7 @@ export async function loadGlovePaintDef(material: string): Promise<GlovePaintDef
     // weave four times too large to read as grain; getting
     // DetailRoughnessContrast wrong (0, not 1) turned leather into glossy
     // plastic. Anything absent here falls back to 0, which is the common case.
-    const first = NUM(floats.get(`${base}1`), GLOVE_DEFAULTS[base] ?? 0);
-    layer[base] = [1, 2, 3, 4].map((i) => NUM(floats.get(`${base}${i}`), first)) as [number, number, number, number];
+    layer[base] = [1, 2, 3, 4].map((i) => NUM(floats.get(`${base}${i}`), GLOVE_DEFAULTS[base] ?? 0)) as [number, number, number, number];
   }
 
   const scalar: Record<string, number> = {};
@@ -304,15 +295,14 @@ export async function loadGlovePaintDef(material: string): Promise<GlovePaintDef
 /**
  * Does the pattern number change what this compositor draws?
  *
- * Only through the print: of what the include rolls, the print's offset and
- * rotation are what reach the shader here (grunge placement rolls too, and its
- * transform is not wired). So a finish with no print — 18 of the 73, which name
- * a blank default_tga — looks the same at every pattern, as it does here.
+ * Both the print and the grime are placed by it, so nearly always. A finish that
+ * pins every roll looks the same at every pattern.
  */
 export function gloveLegacySeedMoves(def: GlovePaintDef): boolean {
-  return (
-    def.pattern &&
-    def.rolls.some((r) => r.name.startsWith("g_fPatternTexCoord") && r.bounds.some(([lo, hi]) => lo !== hi))
+  return def.rolls.some(
+    (r) =>
+      (r.name.startsWith("g_fGrungeTexCoord") || (def.pattern && r.name.startsWith("g_fPatternTexCoord"))) &&
+      r.bounds.some(([lo, hi]) => lo !== hi),
   );
 }
 
@@ -438,9 +428,12 @@ void main() {
   float whole = value.y;
 
   float weights[8] = float[](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+  ivec2 maskSize = textureSize(uMask, 0);
   for (int x = -1; x <= 1; x++) {
     for (int y = -1; y <= 1; y++) {
-      int slot = clamp(int(texture(uMask, vAt + vec2(x, y) * TEXEL * uColorMaskBlur).a * 8.0), 0, 7);
+      // The alpha is a slot number, so it is read unblended: halfway between slots 0 and 7 is not slot 3.
+      ivec2 texel = ivec2(fract(vAt + vec2(x, y) * TEXEL * uColorMaskBlur) * vec2(maskSize));
+      int slot = clamp(int(texelFetch(uMask, min(texel, maskSize - 1), 0).a * 8.0), 0, 7);
       weights[slot] += x == 0 && y == 0 ? 0.3197279 : x == 0 || y == 0 ? 0.11904762 : 0.05102041;
     }
   }
@@ -562,7 +555,7 @@ void main() {
   float dull = 1.0 - worn;
   roughness = mix(roughness, clamp((layer(uDamageRoughnessContrast, m) * (dull * dull * 0.85 - 0.35) + 0.5) * layer(uDamageRoughnessBrightness, m), 0.0, 1.0), damage);
   roughness = mix(roughness, layer(uDamageEdgeRoughness, m), rim);
-  float shade = surface.y * pow(cloth.z, 0.2) * (1.0 - torn * 0.05) * mix(crease, 1.0, damage);
+  float shade = surface.y * pow(max(cloth.z, 0.0), 0.2) * (1.0 - torn * 0.05) * mix(crease, 1.0, damage);
 
   vec3 levels = mix(vec3(0.045, 1.32193, 1.0), vec3(0.08, 1.32193, 0.92), metalness);
   vec4 albedo = vec4(mix(color, fitted(color, mix(fabric, dirty, grime), levels), uWear), 1.0);
@@ -663,6 +656,7 @@ export async function compositeGlove(
       minFilter: THREE.LinearMipmapLinearFilter,
       magFilter: THREE.LinearFilter,
       generateMipmaps: true,
+      depthBuffer: false,
     });
     // REPEAT, matching how the source textures are addressed. A render target
     // defaults to ClampToEdge, which smeared the u=0 edge across the whole hand
@@ -705,9 +699,12 @@ export async function compositeGlove(
   const blank = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
   blank.needsUpdate = true;
   const still = [new THREE.Vector4(1, 0, 0, 0), new THREE.Vector4(0, 1, 0, 0)];
+  // An unpacked normal's flat value; mid grey would read as a steep slope.
+  const flat = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+  flat.needsUpdate = true;
   const resolve = (prefix: string, scale: ThreeNS.Vector4, [x, y] = still, black = new THREE.Vector4(0, 0, 0, 0)) => {
     const rt = makeRT(false);
-    const at = (i: number) => loaded.get(`${prefix}${i}`) ?? blank;
+    const at = (i: number) => loaded.get(`${prefix}${i}`) ?? (prefix.endsWith("Normal") ? flat : blank);
     const mat = passMaterial(THREE, VERT, RESOLVE_FRAG, {
       uMask: { value: mask },
       uOne: { value: at(1) },
@@ -750,7 +747,7 @@ export async function compositeGlove(
     const mat = passMaterial(THREE, VERT, SHADE_FRAG, {
       uMask: { value: mask },
       uSurface: { value: surface },
-      uNormal: { value: loaded.get("g_tNormal") ?? blank },
+      uNormal: { value: loaded.get("g_tNormal") ?? flat },
       uNoise: { value: loaded.get("g_tNoise") ?? blank },
       uPattern: { value: loaded.get("g_tPattern") ?? blank },
       uDetail: { value: detail },
@@ -796,6 +793,7 @@ export async function compositeGlove(
     dispose: () => {
       targets.forEach((t) => t.dispose());
       blank.dispose();
+      flat.dispose();
     },
   };
 }

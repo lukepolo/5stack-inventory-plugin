@@ -2457,10 +2457,8 @@ watch(
   { immediate: true },
 );
 /**
- * A GLOVE's pattern range. Gloves get their own plain control rather than a
- * rail: gloveComposite never reads the seed, so there is no look to score or
- * aim at — but the seed is still a real attribute that rides the equipped feed
- * to the game server, so it is worth being able to set.
+ * A GLOVE's pattern range: the seed is a real attribute that rides the equipped
+ * feed to the game server, so it can be set even where it changes no print.
  */
 const craftGloveSeedRange = computed(() => {
   const i = (craft.value?.skin ?? craftInst.value?.item) as { seedMin?: number | null; seedMax?: number | null } | undefined;
