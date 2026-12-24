@@ -146,6 +146,8 @@ const MATERIAL_DEFAULTS: Record<string, number> = {
   g_flSheenScale: 0.667,
   g_fPatternTexCoordScale: 1,
   g_fPatternTexCoordRotation: 0,
+  g_fGrungeTexCoordScale: 1,
+  g_fGrungeTexCoordRotation: 0,
 };
 
 const NUM = (v: unknown, d: number) => {
@@ -256,21 +258,7 @@ export async function loadGlovePaintDef(material: string): Promise<GlovePaintDef
   // Per-layer params are named <base>1..<base>4. Layers a material does not
   // define fall back to layer 1, which is what an unused layer resolves to
   // anyway — its mask channel is zero.
-  const LAYERED = [
-    "g_fDetailScale", "g_fDetailBlackPoint", "g_fDetailBlackPointCompensation",
-    "g_fDetailRoughnessContrast", "g_fDetailRoughnessBrightness", "g_fDetailMetalness",
-    "g_fDetailCloth", "g_fDetailNormalContrast", "g_fDetailGrunge",
-    "g_fDamageRoughnessContrast", "g_fDamageRoughnessBrightness", "g_fDamageSaturation",
-    "g_fDamageBrightness", "g_fDamageMetalness", "g_fDamageCloth", "g_fDamageBleaching",
-    "g_fCurvaturePower", "g_fCurvatureWearBoost", "g_fDamageNormalEdgeWidth",
-    "g_fDamageEdgeRoughness", "g_fDamageEdgeMetalness", "g_fGrungeMax",
-    "g_fGrungeRoughnessBrightness", "g_fWearBleaching", "g_fGrimeSaturation", "g_fGrimeBrightness",
-  ];
   const layer: Record<string, [number, number, number, number]> = {};
-  // g_fDetailBlackPointCompensation is VariableSource=__Expression__ — the
-  // shader computes it, so its stored default (0) is meaningless. It exists to
-  // remap the detail texture into [blackPoint, 1], which makes it 1 - blackPoint.
-  const bpDerived = (i: number) => 1 - NUM(floats.get(`g_fDetailBlackPoint${i}`), GLOVE_DEFAULTS.g_fDetailBlackPoint);
   for (const base of LAYERED) {
     // REAL defaults, read from the shader's own variable table (FloatDefs in
     // VariableDescriptions), not guessed. A "multipliers default to 1" heuristic
@@ -279,10 +267,6 @@ export async function loadGlovePaintDef(material: string): Promise<GlovePaintDef
     // weave four times too large to read as grain; getting
     // DetailRoughnessContrast wrong (0, not 1) turned leather into glossy
     // plastic. Anything absent here falls back to 0, which is the common case.
-    if (base === "g_fDetailBlackPointCompensation") {
-      layer[base] = [1, 2, 3, 4].map((i) => NUM(floats.get(`${base}${i}`), bpDerived(i))) as [number, number, number, number];
-      continue;
-    }
     const first = NUM(floats.get(`${base}1`), GLOVE_DEFAULTS[base] ?? 0);
     layer[base] = [1, 2, 3, 4].map((i) => NUM(floats.get(`${base}${i}`), first)) as [number, number, number, number];
   }
@@ -290,7 +274,8 @@ export async function loadGlovePaintDef(material: string): Promise<GlovePaintDef
   const scalar: Record<string, number> = {};
   for (const k of ["g_fColorMaskBlur", "g_fPaintThickness", "g_fPaintDurability", "g_fPaintShadowPower",
                    "g_fPatternRoughnessBrightness", "g_fPatternMetalness", "g_fPatternDetailInfluence",
-                   "g_flSheenScale", "g_fPatternTexCoordScale", "g_fPatternTexCoordRotation"]) {
+                   "g_flSheenScale", "g_fPatternTexCoordScale", "g_fPatternTexCoordRotation",
+                   "g_fGrungeTexCoordScale", "g_fGrungeTexCoordRotation"]) {
     scalar[k] = NUM(floats.get(k), MATERIAL_DEFAULTS[k] ?? 0);
   }
   const vec: Record<string, number[]> = {};
@@ -337,357 +322,261 @@ export function gloveLegacySeedMoves(def: GlovePaintDef): boolean {
 const VERT = /* glsl */ `
 precision highp float;
 in vec3 position;
-out vec2 vUv;
+out vec2 vAt;
 void main() {
-  vUv = position.xy * 0.5 + 0.5;
+  // The two hands share one unwrap: the right uses u 0 to 1, the left -1 to 0.
+  vAt = vec2(position.x, position.y * 0.5 + 0.5);
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }
 `;
 
-/**
- * Resolve pass: collapse one family of four per-layer textures into one, using
- * the same nested mix the original applies inline. Five samplers.
- */
-const RESOLVE_FRAG = /* glsl */ `
+const LAYERED = [
+  "g_fDetailScale", "g_fDetailBlackPoint", "g_fDetailRoughnessContrast", "g_fDetailRoughnessBrightness",
+  "g_fDetailMetalness", "g_fDetailCloth", "g_fDetailNormalContrast", "g_fDetailGrunge",
+  "g_fDamageRoughnessContrast", "g_fDamageRoughnessBrightness", "g_fDamageSaturation", "g_fDamageBrightness",
+  "g_fDamageMetalness", "g_fDamageCloth", "g_fDamageBleaching", "g_fDamageNormalEdgeWidth",
+  "g_fDamageEdgeRoughness", "g_fDamageEdgeMetalness", "g_fCurvaturePower", "g_fCurvatureWearBoost",
+  "g_fGrungeMax", "g_fGrungeRoughnessBrightness", "g_fWearBleaching", "g_fGrimeSaturation",
+  "g_fGrimeBrightness",
+];
+const WHOLE = [
+  "g_fColorMaskBlur", "g_fPaintThickness", "g_fPaintDurability", "g_fPaintShadowPower",
+  "g_fPatternRoughnessBrightness", "g_fPatternMetalness", "g_fPatternDetailInfluence",
+];
+
+const HEAD = /* glsl */ `
 precision highp float;
-in vec2 vUv;
-out vec4 fragColor;
-uniform sampler2D uMask, uT1, uT2, uT3, uT4;
-uniform vec2 uScale;      // detail families are sampled at g_fDetailScale
-uniform bool uScaled;
-uniform vec4 uGrungeXform0, uGrungeXform1;
-uniform bool uGrunged;
-void main() {
-  // Plain [0,1]. The source textures are authored in that range and REPEAT, so
-  // the mesh's u of -0.3 wraps to 0.7 — which is exactly how two hands get
-  // different layouts out of one atlas. The composite only has to reproduce that
-  // addressing, which it does by being a [0,1] texture that also repeats.
-  vec2 src = vUv;
-  vec3 m = texture(uMask, src).rgb;
-  vec2 uv = uScaled ? src * uScale : src;
-  if (uGrunged) uv = vec2(dot(src, uGrungeXform0.xy) + uGrungeXform0.w,
-                          dot(src, uGrungeXform1.xy) + uGrungeXform1.w);
-  vec4 a = texture(uT1, uv), b = texture(uT2, uv), c = texture(uT3, uv), d = texture(uT4, uv);
-  fragColor = mix(mix(mix(a, b, m.r), c, m.g), d, m.b);
-}`;
+in vec2 vAt;
+out vec4 result;
+uniform sampler2D uMask;
+float layer(vec4 v, vec3 m) { return mix(mix(mix(v.x, v.y, m.r), v.z, m.g), v.w, m.b); }
+`;
 
 /**
- * Shading pass. Nine samplers, three output modes.
- *
- * Per-layer SCALARS arrive as vec4s and blend with the same mask, exactly as
- * the decompile does — `mix(mix(mix(x.x, x.y, m.r), x.z, m.g), x.w, m.b)`.
+ * Resolve pass: one family of four per-layer textures into one, since the shader
+ * reads 22 and WebGL allows 16. The scale is blended per texel, as the original does.
  */
-const SHADE_FRAG = /* glsl */ `
-precision highp float;
-in vec2 vUv;
-out vec4 fragColor;
-uniform sampler2D uMask, uSurface, uNormal, uNoise, uPattern;
-uniform sampler2D uDetail, uGrunge, uDetailNormal, uDamageNormal;
-uniform int uMode;          // 0 albedo, 1 rough/metal(+ao in .r), 2 normal
+const RESOLVE_FRAG = /* glsl */ `${HEAD}
+uniform sampler2D uOne, uTwo, uThree, uFour;
+uniform vec4 uScale, uPlaceX, uPlaceY;
+uniform vec4 uBlack;
+void main() {
+  vec3 m = texture(uMask, vAt).rgb;
+  vec2 at = vAt * layer(uScale, m);
+  at = vec2(dot(at, uPlaceX.xy) + uPlaceX.w, dot(at, uPlaceY.xy) + uPlaceY.w);
+  vec4 a = texture(uOne, at), b = texture(uTwo, at), c = texture(uThree, at), d = texture(uFour, at);
+  a.xy = uBlack.x + a.xy * (1.0 - uBlack.x);
+  b.xy = uBlack.y + b.xy * (1.0 - uBlack.y);
+  c.xy = uBlack.z + c.xy * (1.0 - uBlack.z);
+  d.xy = uBlack.w + d.xy * (1.0 - uBlack.w);
+  result = mix(mix(mix(a, b, m.r), c, m.g), d, m.b);
+}
+`;
+
+/**
+ * Shading pass, following groundtruth/customglove.glsl statement by statement.
+ * tools/shadertest/README.md says how to hold it against Valve's own pictures.
+ */
+const SHADE_FRAG = /* glsl */ `${HEAD}
+uniform sampler2D uSurface, uNormal, uNoise, uPattern, uDetail, uGrunge, uDetailNormal, uDamageNormal;
 uniform float uWear;
-uniform bool uCloth;
-uniform vec4 uCurvaturePower, uCurvatureWearBoost, uDetailBlackPoint, uDetailBlackPointComp;
-uniform vec4 uDetailRoughContrast, uDetailRoughBright, uDetailMetalness;
-uniform vec4 uDamageBleaching, uDamageBrightness, uDamageSaturation, uDamageMetalness;
-uniform vec4 uGrungeMax, uDetailGrunge, uGrimeSaturation, uGrimeBrightness;
+uniform int uMode;          // 0 albedo, 1 ao/rough/metal/cloth, 2 normal
+${LAYERED.map((name) => `uniform vec4 u${name.slice(3)};`).join("\n")}
+${WHOLE.map((name) => `uniform float u${name.slice(3)};`).join("\n")}
 uniform vec3 uTint[8];
-uniform float uColorMaskBlur;
-uniform bool uHasPatternFlag;
-uniform int uPatternMode, uPatternReplaceIndex;
-uniform ivec4 uPatternPaletteIdx;
-uniform vec4 uDamageLevelsA, uDamageLevelsB;   // .xy per layer 1/2 and 3/4
-uniform float uPatternMetalness, uPatternRoughBright;
-uniform float uPaintThickness;
-uniform vec4 uDetailNormalContrast;
-uniform vec4 uPatternRotXform0, uPatternRotXform1;
-uniform vec4 uPatternXform0, uPatternXform1;
+uniform vec4 uDamageStart, uDamageEnd, uPatternX, uPatternY, uGrungeX, uGrungeY, uPatternTurn;
+uniform ivec4 uPalette;
+uniform int uReplaces, uPatternMode;
+uniform bool uPrinted;
 
 const vec3 LUMA = vec3(0.2125, 0.7154, 0.0721);
+const float TEXEL = 1.0 / 1024.0;
+const vec2 CORNERS[4] = vec2[](vec2(-1.0), vec2(-1.0, 1.0), vec2(1.0), vec2(1.0, -1.0));
 
-/**
- * Valve's "albedo levels" renormalisation — the term that was missing, and the
- * reason gloves came out flat tan instead of their finish colour.
- *
- * g_vTextileAlbedoLevels is an Expression CONSTANT: the material never sets it,
- * the shader computes it from literals at compile time. Decoded from the .vcs
- * variable table's DynExp bytecode with the same rule paintComposite.ts
- * documents — float3(A, -1.4427*log(max(1e-4, 1-B)), 2-C):
- *
- *   g_vTextileAlbedoLevels          (0.045, 0.6, 1.00) -> (0.045, 1.32193, 1.00)
- *   g_vMetallicTextileAlbedoLevels  (0.08,  0.6, 1.08) -> (0.08,  1.32193, 0.92)
- *
- * The first is IDENTICAL to g_vPaintAlbedoLevels, which the weapon compositor
- * derived independently — that agreement is what validates the decode.
- */
-const vec3 TEXTILE_LEVELS = vec3(0.045, 1.32193, 1.0);
-const vec3 METALLIC_TEXTILE_LEVELS = vec3(0.08, 1.32193, 0.92);
-
-vec3 albedoLevels(vec3 c, vec3 L) {
-  vec3 n = normalize(max(vec3(0.0003), c)) * 1.06;
-  float lumaBase = dot(clamp(c, 0.0, 1.0), LUMA);
-  float maxTerm = max(c.x, max(c.y, c.z));
-  vec3 hi = max((n * L.x * 1.732) / vec3(length(n)) / vec3(dot(n, LUMA)),
-                n * mix(L.x, L.z, clamp(pow(maxTerm, L.y), 0.0, 1.0)));
-  return mix(vec3(L.x), hi, vec3(pow(smoothstep(0.0003, L.x, lumaBase), 0.5)));
+/** The resolved textures cover u from -1 to 1, like what this pass draws. */
+vec2 onSheet(vec2 at) { return vec2(at.x * 0.5 + 0.5, at.y); }
+vec3 fromScreen(vec3 c) {
+  return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
 }
-
-float blend4(vec4 v, vec3 m) { return mix(mix(mix(v.x, v.y, m.r), v.z, m.g), v.w, m.b); }
-/**
- * THE COLOUR. Not a per-layer tint — a PALETTE.
- *
- * The layer mask's RGB are the layer weights every scalar blends by, but its
- * ALPHA is a colour index: floor(a * 8) picks one of eight g_vColorTint slots.
- * A 9-tap kernel accumulates fractional weight per slot, which is what gives
- * soft boundaries between colour regions instead of hard stair-stepping — so
- * the blur is not a detail to skip, it IS how the colour is built.
- *
- * Kernel weights and the 1/1024 tap offset are read straight off the decompile.
- */
-const vec3 TAPS[9] = vec3[](
-  vec3( 0.0,  0.0, 0.31972790),
-  vec3(-1.0, -1.0, 0.05102041),
-  vec3(-1.0,  0.0, 0.11904762),
-  vec3(-1.0,  1.0, 0.05102041),
-  vec3( 0.0, -1.0, 0.11904762),
-  vec3( 0.0,  1.0, 0.11904762),
-  vec3( 1.0, -1.0, 0.05102041),
-  vec3( 1.0,  0.0, 0.11904762),
-  vec3( 1.0,  1.0, 0.05102041)
-);
-
-/** The tints are authored in sRGB; everything downstream is linear. */
-vec3 srgbToLinear(vec3 c) {
-  return mix(c * 0.07739938, pow(c * 0.94786733 + vec3(0.05213270), vec3(2.4)),
-             step(vec3(0.04045), c));
-}
-
-float gPaletteW[8];
-
-/** Accumulate the palette weights AND the colour. The weights are needed twice:
- *  once for the colour, once because a pattern in mode 0/2 REPLACES one palette
- *  slot and its weight is how much of the glove the pattern covers. */
-vec3 paletteColour(vec2 uv) {
-  for (int i = 0; i < 8; i++) gPaletteW[i] = 0.0;
-  for (int t = 0; t < 9; t++) {
-    float a = texture(uMask, uv + TAPS[t].xy * 0.0009765625 * uColorMaskBlur).w;
-    int slot = int(floor(a * 8.0));
-    for (int i = 0; i < 8; i++) if (i == slot) gPaletteW[i] += TAPS[t].z;
+/** The game packs these normals into two channels; the export has already unpacked them. */
+vec3 bump(vec3 t) { return normalize(t * 2.0 - 1.0); }
+/** Pulls a color towards the purest version of the hue in "hue", at the same brightness; below zero it grays it. */
+vec3 vivid(vec3 color, vec3 hue, float bright, float amount) {
+  if (amount <= 0.0) {
+    return mix(color, vec3(dot(color, LUMA)), -amount);
   }
-  vec3 c = vec3(0.0);
-  for (int i = 0; i < 8; i++) c += uTint[i] * gPaletteW[i];
-  return srgbToLinear(c);
+  vec3 away = normalize(max(hue, vec3(1e-6))) - 0.577;
+  float far = length(away);
+  if (far < 1e-4) {
+    return color;
+  }
+  vec3 pure = clamp(away / far * 2.0 + 1.0, 0.0, 1.0);
+  return mix(color, pure * bright / max(dot(pure, LUMA), 1e-4), clamp(amount * pow(abs(dot(away, vec3(0.577))), 0.2), 0.0, 1.0));
 }
-
-float paletteWeight(int idx) {
-  for (int i = 0; i < 8; i++) if (i == idx) return gPaletteW[i];
-  return 0.0;
+float edge(float v) {
+  float x = abs(dFdx(v)), y = abs(dFdy(v));
+  return (1.0 - x) * (1.0 - y) * clamp(x + y, 0.0, 1.0);
 }
-
-/** Four palette entries blended by the pattern's RGB — the second colour path,
- *  and the one most finishes actually take. */
-vec3 patternPalette(vec3 pat) {
-  vec3 a = uTint[uPatternPaletteIdx.x - 1];
-  vec3 b = uTint[uPatternPaletteIdx.y - 1];
-  vec3 c = uTint[uPatternPaletteIdx.z - 1];
-  vec3 d = uTint[uPatternPaletteIdx.w - 1];
-  return mix(mix(mix(a, b, vec3(pat.x)), c, vec3(pat.y)), d, vec3(pat.z));
-}
-
-/** Valve's 2-channel normal decode — identical to the weapon and sticker ones. */
-vec3 decodeNormal(vec2 t) {
-  float nx = (t.x + t.y) - 1.00392163;
-  float ny = t.x - t.y;
-  return normalize(vec3(nx, ny, (1.0 - abs(nx)) - abs(ny)));
+vec3 fitted(vec3 color, vec3 fabric, vec3 levels) {
+  vec3 n = normalize(max(vec3(0.0003), color));
+  float most = max(color.r, max(color.g, color.b));
+  return n * mix(min(levels.x, dot(fabric, LUMA)), levels.z, clamp(pow(most, levels.y), 0.0, 1.0)) / max(n.r, max(n.g, n.b));
 }
 
 void main() {
-  // See the resolve pass — plain [0,1], repeating like its sources.
-  vec2 src = vUv;
-  vec3 m = texture(uMask, src).rgb;
-  vec4 surface = texture(uSurface, src);
-  // The resolve RTs are already in this bake's own [0,1] space.
-  vec4 detail = texture(uDetail, vUv);
-  vec4 grunge = texture(uGrunge, vUv);
+  vec3 m = texture(uMask, vAt).rgb;
+  vec4 surface = texture(uSurface, vAt);
+  vec4 detail = texture(uDetail, onSheet(vAt));
+  vec4 grunge = texture(uGrunge, onSheet(vAt));
+  vec4 noise = texture(uNoise, vAt * 2.0);
+  vec2 damageRange = vec2(layer(uDamageStart, m), layer(uDamageEnd, m));
+  float curve = pow(max(surface.x, 1e-4), layer(uCurvaturePower, m));
+  float grungeLuma = dot(grunge.rgb, LUMA);
+  // The game lifts the blacks once for each layer and once more here.
+  vec2 value = uDetailBlackPoint.x + detail.xy * (1.0 - uDetailBlackPoint.x);
+  float worn = value.x;
+  float whole = value.y;
 
-  // CURVATURE drives where wear lands: creases and raised seams give first.
-  float curvature = pow(max(surface.x, 0.0), blend4(uCurvaturePower, m));
-  float wear = clamp(uWear * (1.0 + blend4(uCurvatureWearBoost, m) * (1.0 - curvature)), 0.0, 1.0);
-
-  // Detail black point, verbatim: bp + detail.xy * compensation.
-  float bp = blend4(uDetailBlackPoint, m);
-  float bpc = blend4(uDetailBlackPointComp, m);
-  vec2 dRemap = vec2(bp) + detail.xy * bpc;
-
-  // Detail roughness: (contrast * ((1-d.w)^2 * 0.85 - 0.35) + 0.5) * brightness.
-  float inv = 1.0 - detail.w;
-  float rough = clamp((blend4(uDetailRoughContrast, m) * ((inv * inv) * 0.85 - 0.35) + 0.5)
-                      * blend4(uDetailRoughBright, m), 0.0, 1.0);
-
-  // BASE COLOUR: the textile's own value, tinted per layer, then the pattern
-  // where the finish has one (a printed glove) replaces it.
-  // ---- COLOUR, both paths ----------------------------------------------------
-  vec3 baseColour = paletteColour(src);
-
-  // Pattern UV: the material's own 2x3 transform. _23217 in the dump.
-  vec2 patUv = vec2(dot(src, uPatternXform0.xy) + uPatternXform0.w,
-                    dot(src, uPatternXform1.xy) + uPatternXform1.w);
-
-  vec4 pat = texture(uPattern, patUv);
-
-  // How much of the glove the pattern covers. Modes 1 and 3 print over
-  // everything; 0 and 2 REPLACE one palette slot, so its accumulated weight is
-  // the coverage — which is why the weights had to come out of paletteColour.
-  float patCoverage = 0.0;
-  vec3 patColour = vec3(0.0);
-  float patPaintCoverage = 0.0;
-  if (uHasPatternFlag) {
-    patCoverage = (uPatternMode == 1 || uPatternMode == 3)
-      ? 1.0
-      : paletteWeight(uPatternReplaceIndex);
-    // Mode < 2 blends four palette entries by the pattern RGB; 2 and 3 use the
-    // pattern texture as literal colour.
-    patColour = uPatternMode < 2 ? srgbToLinear(patternPalette(pat.xyz))
-                                 : srgbToLinear(pat.xyz);
-    if (uPatternMode < 2) patPaintCoverage = clamp(pat.x + pat.y + pat.z, 0.0, 1.0) * patCoverage;
-  }
-
-  // ---- WEAR ------------------------------------------------------------------
-  // curvature * surface.w, boosted where the surface curves, gated by grunge.w.
-  float wearTerm = clamp(curvature * surface.w * grunge.w
-                         + blend4(uCurvatureWearBoost, m) * curvature, 0.0, 1.0);
-  vec2 dl = mix(mix(mix(uDamageLevelsA.xy, uDamageLevelsA.zw, m.r), uDamageLevelsB.xy, m.g), uDamageLevelsB.zw, m.b);
-  float damage = smoothstep(dl.x, dl.y, wearTerm * uWear);
-  // How much the PATTERN has worn back to the textile underneath. Runs ahead of
-  // damage (4x the wear) and is gated by the detail's own z channel.
-  float patWorn = clamp(damage + clamp(smoothstep(dl.x, dl.y, wearTerm * uWear * 4.0), 0.0, 1.0)
-                                 * (1.0 - damage) * detail.z, 0.0, 1.0);
-
-  vec3 colour = uHasPatternFlag
-    ? mix(baseColour, mix(patColour, baseColour, vec3(patWorn)), vec3(patCoverage))
-    : baseColour;
-
-  // ---- LUMINANCE RETARGET ----------------------------------------------------
-  // This is the glove equivalent of the weapon's "albedo levels": the palette
-  // gives the HUE, the detail texture gives the VALUE, and the colour is
-  // renormalised so its luma matches. Without it the palette renders flat.
-  float lumaTarget = clamp(mix(dRemap.y, dRemap.x, patWorn), 0.0, 1.0);
-  vec3 brightened = max(colour, colour * (1.0 + curvature * 0.5));
-  vec3 n = normalize(max(brightened, vec3(0.001)));
-  float nl = max(dot(n, LUMA), 0.0001);
-  vec3 albedo = clamp(n * min(lumaTarget / nl, 3.0 * lumaTarget * max(brightened.x, max(brightened.y, brightened.z))), 0.0, 1.0);
-
-  // Grime darkens and desaturates on top of everything.
-  float grungeLuma2 = dot(grunge.rgb, LUMA);
-  float grime = clamp(blend4(uDetailGrunge, m) * (1.0 - grungeLuma2), 0.0, blend4(uGrungeMax, m));
-  albedo = mix(albedo, mix(vec3(dot(albedo, LUMA)), albedo, blend4(uGrimeSaturation, m))
-                       * blend4(uGrimeBrightness, m), grime);
-  // Damage bleaches toward the textile's own worn value.
-  albedo = mix(albedo, mix(albedo, vec3(dot(albedo, LUMA)), blend4(uDamageBleaching, m))
-                       * (1.0 + blend4(uDamageBrightness, m)), damage);
-
-  // ---- SATURATION PUSH (_11286 in the ground truth) ---------------------------
-  // The last thing the shader does to colour, and the difference between a dull
-  // teal and the lustrous one CS2 shows.
-  //
-  // It is NOT a rainbow/iridescence despite looking like one: it takes the
-  // colour's direction away from the grey axis (0.577 = 1/sqrt(3)), builds a
-  // fully-saturated version of that same hue, renormalises it to preserve
-  // luminance, and mixes it in by an amount that RISES AS THE COLOUR DARKENS
-  // (pow(1-luma, 3.5)). So dark colours get pulled toward pure hue instead of
-  // toward mud — which is why leaving it out made every finish read washed out
-  // exactly where it should be richest.
-  {
-    float halfLuma = dot(albedo, LUMA) * 0.5;
-    float lum = dot(colour, LUMA);
-    float amt = pow(max(1.0 - lum, 0.0), 3.5) * 0.3
-              + length(albedo - vec3(halfLuma)) * 0.15
-              + 0.05;
-    if (amt > 0.0) {
-      const vec3 GREY_AXIS = vec3(0.57700002);
-      vec3 dir = normalize(albedo * dot(albedo, LUMA)) - GREY_AXIS;
-      // GUARD: a near-grey colour sits ON the grey axis, so dir collapses to
-      // zero and normalize(dir) is undefined — in practice it resolves to
-      // magenta, which is what put pink rims on the neutral edges of the glove.
-      // Valve's own '_6982 > 0' gate does not cover this.
-      float dirLen = length(dir);
-      vec3 pure = dirLen > 1e-4 ? clamp((dir / dirLen) * 2.0 + 1.0, 0.0, 1.0) : albedo;
-      vec3 boosted = pure * (halfLuma / max(dot(pure, LUMA), 1e-4));
-      albedo = mix(albedo, boosted,
-                   clamp(amt * pow(abs(dot(dir, GREY_AXIS)), 0.2), 0.0, 1.0));
+  float weights[8] = float[](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+  for (int x = -1; x <= 1; x++) {
+    for (int y = -1; y <= 1; y++) {
+      int slot = clamp(int(texture(uMask, vAt + vec2(x, y) * TEXEL * uColorMaskBlur).a * 8.0), 0, 7);
+      weights[slot] += x == 0 && y == 0 ? 0.3197279 : x == 0 || y == 0 ? 0.11904762 : 0.05102041;
     }
   }
-  // SIMPLIFIED: the shader computes this twice from two upstream colours (one
-  // grimed, one not) and blends them by g_tNoise weighted by pow(surface.y, 8).
-  // That is a per-texel variation in how grimy the push looks; one evaluation
-  // gets the hue and the strength right and loses only that mottling.
+  vec3 base = vec3(0.0);
+  for (int i = 0; i < 8; i++) {
+    base += uTint[i] * weights[i];
+  }
+  base = fromScreen(base);
 
-  if (uMode == 0) {
-    // THE REFIT. Without it the textile's raw value is what reaches the screen,
-    // which is a flat mid-grey however the finish is tinted — Valve never shows
-    // that value directly. Metallic finishes fit against their own levels, so
-    // the two are blended by the layer's metalness exactly as the shader does.
-    float metalForFit = mix(blend4(uDetailMetalness, m), blend4(uDamageMetalness, m), damage);
-    vec3 L = mix(TEXTILE_LEVELS, METALLIC_TEXTILE_LEVELS, clamp(metalForFit, 0.0, 1.0));
-    fragColor = vec4(albedoLevels(albedo, L), 1.0);
-  } else if (uMode == 1) {
-    // .r AO (surface.y is the baked occlusion), .g roughness, .b metalness —
-    // the packing three reads as roughnessMap.g / metalnessMap.b.
-    // The pattern is PAINT — it has its own metalness and overrides the
-    // textile's wherever it covers. This is what stopped Snakebite's leather
-    // inheriting the studs' metal and rendering as one silver mass.
-    float metal = mix(blend4(uDetailMetalness, m), blend4(uDamageMetalness, m), damage);
-    if (uHasPatternFlag) metal = mix(metal, uPatternMetalness, patCoverage * (1.0 - patWorn));
-    float ao = surface.y;
-    // Cloth reads matte; the flag is the material's own F_CLOTH_SHADING.
-    float r = uCloth ? max(rough, 0.55) : rough;
-    if (uHasPatternFlag) r *= mix(1.0, uPatternRoughBright, patPaintCoverage * (1.0 - patWorn));
-    fragColor = vec4(ao, clamp(r, 0.0, 1.0), clamp(metal, 0.0, 1.0), 1.0);
-  } else {
-    // NORMAL — three separate contributions, and getting this wrong is what made
-    // gloves read as flat plastic with a dead emblem.
-    vec3 n = decodeNormal(texture(uNormal, src).xy);
-    vec3 dn = decodeNormal(texture(uDetailNormal, vUv).xy);
-    vec3 dam = decodeNormal(texture(uDamageNormal, vUv).xy);
-
-    // 1. Detail vs damage normal, then scaled by the material's own CONTRAST.
-    //    This is the leather grain, and skipping the contrast (1.6 on Jade) is
-    //    most of why the surface looked smooth.
-    vec3 surf = mix(dn, dam, damage);
-    vec2 detailXY = surf.xy * blend4(uDetailNormalContrast, m);
-
-    // 2. The PATTERN'S OWN RELIEF. A 4-tap diagonal search across the print,
-    //    weighted by paint thickness, turns the printed artwork into geometry —
-    //    this is what makes the studs and the snake emblem read as RAISED
-    //    rather than as a flat decal. Absent entirely before.
-    vec2 patN = vec2(0.0);
-    if (uHasPatternFlag && uPatternMode < 2) {
-      float step = 0.0009765625 * uPaintThickness;
-      const vec2 DIAG[4] = vec2[](vec2(-1.0), vec2(-1.0, 1.0), vec2(1.0), vec2(1.0, -1.0));
-      for (int i = 0; i < 4; i++) {
-        vec3 t = texture(uPattern, patUv + DIAG[i] * step * 2.0).xyz;
-        float lo = min(min(t.x, t.z - min(t.x, t.y)), t.y - t.x);
-        patN -= DIAG[i] * (1.0 - (t.x + t.y + t.z) * uPaintThickness)
-                        * clamp(1.0 - damage, 0.0, 1.0) * patCoverage
-                        * (1.0 - lo) * 0.5;
+  float rough1 = 1.0 - detail.w;
+  float roughness = clamp((layer(uDetailRoughnessContrast, m) * (rough1 * rough1 * 0.85 - 0.35) + 0.5) * layer(uDetailRoughnessBrightness, m), 0.0, 1.0);
+  float metalness = layer(uDetailMetalness, m);
+  vec3 weave = bump(texture(uDetailNormal, onSheet(vAt)).xyz);
+  float wearable = surface.w;
+  float covered = 1.0;
+  float height = 1.0;
+  float crease = 1.0;
+  vec3 print = vec3(0.0);
+  vec2 printAt = vec2(dot(vAt, uPatternX.xy) + uPatternX.w, dot(vAt, uPatternY.xy) + uPatternY.w) + (whole * 2.0 - 1.0) * TEXEL * uPatternDetailInfluence;
+  float side = vAt.x < 0.0 ? -1.0 : 1.0;
+  printAt.x *= side;
+  if (uPrinted) {
+    covered = uPatternMode == 1 || uPatternMode == 3 ? 1.0 : weights[uReplaces];
+    vec3 inks = texture(uPattern, printAt).rgb;
+    metalness = mix(metalness, uPatternMetalness, covered);
+    if (uPatternMode < 2) {
+      float ink = inks.r + inks.g + inks.b;
+      if (uPaintThickness > 0.0) {
+        vec3 near = pow(max(1.0 - texture(uPattern, printAt, 0.5 + 0.1 * uPaintThickness).rgb, vec3(1e-4)), vec3(uPaintShadowPower));
+        vec3 shade = mix(near, vec3(1.0), inks);
+        crease = pow(mix(1.0, shade.r * shade.g * shade.b, covered), 0.2);
       }
-      // The print's own rotation, and the left hand mirrors it.
-      patN = vec2(dot(patN, uPatternRotXform0.xy), dot(patN, uPatternRotXform1.xy));
+      float thick = clamp(ink, 0.0, 1.0) * covered * clamp(uPaintThickness - detail.z * pow(uWear, 4.0), 0.0, 1.0);
+      float coat = thick * min(1.0, uPaintThickness);
+      wearable -= coat * uPaintDurability;
+      whole = mix(whole, 0.5, thick);
+      weave = mix(weave, vec3(0.0, 0.0, 1.0), coat);
+      roughness *= mix(1.0, uPatternRoughnessBrightness, coat);
+      height = ink * uPaintThickness;
+      print = mix(mix(mix(uTint[uPalette.x], uTint[uPalette.y], inks.r), uTint[uPalette.z], inks.g), uTint[uPalette.w], inks.b);
+    } else {
+      print = inks;
     }
-
-    // 3. Compose by SUMMING XY and keeping the base normal's Z — not a 3D
-    //    average. The sum is what preserves fine detail; averaging flattens it,
-    //    which is exactly what the old 'normalize(n + dn*0.7)' did.
-    vec3 outN = normalize(vec3(n.xy + detailXY + patN, n.z));
-    outN.y = -outN.y;
-    fragColor = vec4(normalize(outN) * 0.5 + 0.5, 1.0);
+    print = fromScreen(print);
   }
-}`;
+
+  float exposed = curve * wearable;
+  float boost = layer(uCurvatureWearBoost, m) * curve;
+  float reach = clamp(exposed * grunge.w + boost, 0.0, 1.0);
+  float damage = smoothstep(damageRange.x, damageRange.y, reach * uWear);
+  float rubbed = clamp(damage + smoothstep(damageRange.x, damageRange.y, reach * uWear * 4.0) * (1.0 - damage) * detail.z, 0.0, 1.0);
+  vec3 dye = uPrinted ? mix(base, mix(print, base, rubbed), covered) : base;
+
+  float smoothness = surface.x + surface.y + surface.z;
+  float ridge = mix(edge(whole * curve), edge(worn * curve), damage) * (1.0 - clamp(abs(dFdx(smoothness)), 0.0, 1.0)) * (1.0 - clamp(abs(dFdy(smoothness)), 0.0, 1.0));
+  float bright = min(1.0, mix(whole, worn, rubbed) + ridge);
+  vec3 lifted = dye * (1.0 + curve * 0.5);
+  vec3 hue = normalize(max(lifted, vec3(0.001)));
+  vec3 fabric = clamp(hue * min(bright / dot(hue, LUMA), 3.0 * bright * max(lifted.r, max(lifted.g, lifted.b))), 0.0, 1.0);
+
+  float grime = layer(uDetailGrunge, m);
+  vec3 dirty = fabric * grunge.rgb * 2.0;
+  float bleached = mix(uWear * surface.z * layer(uWearBleaching, m) * mix(detail.z, 0.0, clamp(height - 1.0, 0.0, 1.0)), layer(uDamageBleaching, m), damage);
+  vec3 dust = vivid(grunge.rgb, grunge.rgb, grungeLuma, layer(uGrimeSaturation, m)) * (1.0 + layer(uGrimeBrightness, m)) * bright;
+  vec3 color = mix(mix(fabric, dirty, grime * (1.0 + uWear * grime) * (1.0 - damage)), dust, bleached);
+  color = mix(color, vivid(color, dye, dot(color, LUMA), layer(uDamageSaturation, m)) * (1.0 + layer(uDamageBrightness, m)), damage);
+  float dyeLuma = dot(dye, LUMA);
+  float hollow = smoothstep(0.45, 0.75, (1.0 - surface.x * surface.y * surface.y) * uWear) * (1.0 - dyeLuma * 0.5);
+  color = mix(color, grunge.rgb * color, hollow * layer(uGrungeMax, m));
+
+  // Old dye shifts a little towards its neighbours on the color wheel, more in the dark.
+  float dim = dot(color, LUMA) * 0.5;
+  float shift = pow(max(1.0 - dyeLuma, 0.0), 3.5) * 0.3 + length(color - dim) * 0.15 + 0.05;
+  vec3 warm = vec3(0.2, 0.6, 1.0), cold = vec3(0.6, 1.0, 0.0);
+  if (color.r > color.g && color.r > color.b) {
+    warm += color.bgr;
+    cold += color.brg;
+  } else if (color.g > color.r && color.g > color.b) {
+    warm += color.gbr;
+    cold += color.brg;
+  }
+  float open = pow(surface.y, 8.0);
+  vec3 aged = mix(vivid(color, warm, dim, shift), vivid(color, cold, dim, shift), clamp(open * noise.x, 0.0, 1.0));
+  color = clamp(mix(aged, color, clamp(noise.z * (0.5 + open * 0.5), 0.0, 1.0)), 0.0, 1.0);
+
+  // Where the damage stops there is an edge, found by looking a little to each side.
+  float width = layer(uDamageNormalEdgeWidth, m);
+  vec2 lip = vec2(0.0);
+  float torn = 0.0;
+  mat2 grungeTurn = mat2(uGrungeX.x, uGrungeY.x, uGrungeX.y, uGrungeY.y);
+  for (int i = 0; i < 4; i++) {
+    vec2 aside = inverse(grungeTurn) * (CORNERS[i] * TEXEL * width * (1.0 + height));
+    float there = clamp(texture(uGrunge, onSheet(vAt + aside)).w * exposed + boost, 0.0, 1.0) * uWear;
+    float change = damage - smoothstep(damageRange.x, damageRange.y, there);
+    lip -= CORNERS[i] * change;
+    torn += abs(change);
+  }
+  lip *= width * 0.25;
+  float rim = torn * 0.25;
+
+  vec2 relief = vec2(0.0);
+  if (uPrinted && uPatternMode < 2) {
+    for (int i = 0; i < 4; i++) {
+      vec3 t = texture(uPattern, printAt + CORNERS[i] * TEXEL * uPaintThickness * (1.0 - rim) * 2.0).rgb;
+      float least = min(min(t.r, t.b - min(t.r, t.g)), t.g - t.r);
+      relief -= CORNERS[i] * (height - (t.r + t.g + t.b) * uPaintThickness) * (1.0 - damage) * covered * (1.0 - least) * 0.5;
+    }
+    relief = vec2(dot(relief, uPatternTurn.xy) * -side, dot(relief, uPatternTurn.zw));
+  }
+  vec3 cloth = mix(weave, bump(texture(uDamageNormal, onSheet(vAt)).xyz), damage);
+  vec3 shape = bump(texture(uNormal, vAt).xyz);
+  vec2 grungeWay = normalize(uGrungeX.xy);
+  vec2 lipWay = vec2(-dot(lip, grungeWay), dot(lip, normalize(uGrungeY.xy)));
+  vec3 normal = normalize(vec3(shape.xy + cloth.xy * layer(uDetailNormalContrast, m) - lipWay + relief, shape.z));
+
+  metalness = mix(mix(metalness, layer(uDamageMetalness, m), damage), layer(uDamageEdgeMetalness, m), rim);
+  float woven = mix(layer(uDetailCloth, m), layer(uDamageCloth, m), max(rubbed, rim)) * (1.0 - metalness);
+  roughness = mix(min(1.0, roughness), 1.0 - grungeLuma + layer(uGrungeRoughnessBrightness, m), bleached);
+  float dull = 1.0 - worn;
+  roughness = mix(roughness, clamp((layer(uDamageRoughnessContrast, m) * (dull * dull * 0.85 - 0.35) + 0.5) * layer(uDamageRoughnessBrightness, m), 0.0, 1.0), damage);
+  roughness = mix(roughness, layer(uDamageEdgeRoughness, m), rim);
+  float shade = surface.y * pow(cloth.z, 0.2) * (1.0 - torn * 0.05) * mix(crease, 1.0, damage);
+
+  vec3 levels = mix(vec3(0.045, 1.32193, 1.0), vec3(0.08, 1.32193, 0.92), metalness);
+  vec4 albedo = vec4(mix(color, fitted(color, mix(fabric, dirty, grime), levels), uWear), 1.0);
+  vec4 rm = vec4(shade, roughness, metalness, max(woven, 0.0));
+  vec4 bumps = vec4(vec3(normal.x, -normal.y, normal.z) * 0.5 + 0.5, 1.0);
+  result = uMode == 0 ? albedo : uMode == 1 ? rm : bumps;
+}
+`;
 
 export interface GloveComposite {
   albedo: ThreeNS.Texture;
   rm: ThreeNS.Texture;
   normal: ThreeNS.Texture;
-  /** The four resolve targets, for tools/shadertest's flat-map view. Looking at
+  /** The four resolve targets, kept only with `debug`, for tools/shadertest's flat-map view. Looking at
    *  these is how you tell "the composite maths is wrong" from "its inputs
    *  were" — they are the boundary between the two. */
   debug: { detail: ThreeNS.Texture; grunge: ThreeNS.Texture; detailNormal: ThreeNS.Texture; damageNormal: ThreeNS.Texture };
@@ -738,7 +627,7 @@ export async function compositeGlove(
   THREE: Three,
   renderer: ThreeNS.WebGLRenderer,
   def: GlovePaintDef,
-  opts: { wear: number; size?: number; seed?: number | null },
+  opts: { wear: number; size?: number; seed?: number | null; debug?: boolean },
 ): Promise<GloveComposite | null> {
   const size = opts.size ?? 2048;
   const need = (n: string) => def.tex[n];
@@ -769,7 +658,7 @@ export async function compositeGlove(
   scene.add(quad);
   const targets: ThreeNS.WebGLRenderTarget[] = [];
   const makeRT = (srgb: boolean) => {
-    const rt = new THREE.WebGLRenderTarget(size, size, {
+    const rt = new THREE.WebGLRenderTarget(size * 2, size, {
       colorSpace: srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace,
       minFilter: THREE.LinearMipmapLinearFilter,
       magFilter: THREE.LinearFilter,
@@ -781,6 +670,8 @@ export async function compositeGlove(
     // bug, and neither mirroring nor a second bake was ever the answer.
     rt.texture.wrapS = THREE.RepeatWrapping;
     rt.texture.wrapT = THREE.RepeatWrapping;
+    rt.texture.repeat.set(0.5, 1);
+    rt.texture.offset.set(0.5, 0);
     targets.push(rt);
     return rt;
   };
@@ -792,11 +683,6 @@ export async function compositeGlove(
     renderer.render(scene, cam);
   };
 
-  const xform = (name: string, dflt: number[]) => {
-    const v = def.vec[name] ?? dflt;
-    return new THREE.Vector4(v[0] ?? dflt[0], v[1] ?? dflt[1], v[2] ?? dflt[2], v[3] ?? dflt[3]);
-  };
-
   // Where the print sits. The shader reads g_vPatternTexCoordXform0/1, which no
   // finish stores — the engine bakes them from scale, rotation and offset with
   // the same Expression a weapon's pattern uses (texXform). Rotation and offset
@@ -804,67 +690,61 @@ export async function compositeGlove(
   // one; without a pattern number the finish's own values stand. The rotation
   // alone, unscaled, turns the print's relief normals with it.
   const rolled = opts.seed != null && def.rolls.length ? gloveRolled(def, opts.seed) : null;
-  const patRot = rolled?.get("g_fPatternTexCoordRotation")?.[0] ?? def.scalar.g_fPatternTexCoordRotation;
-  const patOff = rolled?.get("g_fPatternTexCoordOffset") ?? def.vec.g_fPatternTexCoordOffset ?? [0, 0];
-  const [px0, px1] = texXform(patRot, def.scalar.g_fPatternTexCoordScale, patOff[0] ?? 0, patOff[1] ?? 0);
-  const [pr0, pr1] = texXform(patRot, 1, 0, 0);
-  const patXform0 = new THREE.Vector4(px0[0], px0[1], px0[2], px0[3]);
-  const patXform1 = new THREE.Vector4(px1[0], px1[1], px1[2], px1[3]);
-  const patRot0 = new THREE.Vector4(pr0[0], pr0[1], 0, 0);
-  const patRot1 = new THREE.Vector4(pr1[0], pr1[1], 0, 0);
+  const place = (name: "Pattern" | "Grunge") => {
+    const rotation = rolled?.get(`g_f${name}TexCoordRotation`)?.[0] ?? def.scalar[`g_f${name}TexCoordRotation`];
+    const offset = rolled?.get(`g_f${name}TexCoordOffset`) ?? def.vec[`g_f${name}TexCoordOffset`] ?? [0, 0];
+    const rows = texXform(rotation, def.scalar[`g_f${name}TexCoordScale`], offset[0] ?? 0, offset[1] ?? 0);
+    return { rotation, rows: rows.map((r) => new THREE.Vector4(r[0], r[1], r[2], r[3])) };
+  };
+  const pattern = place("Pattern");
+  const grungeAt = place("Grunge");
+  const [turnX, turnY] = texXform(pattern.rotation, 1, 0, 0);
+  const v4 = (k: string) => new THREE.Vector4(...def.layer[k]);
 
   // ---- 1..4: resolve the per-layer families -----------------------------------
   const blank = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
   blank.needsUpdate = true;
-  const resolve = (prefix: string, scaled: boolean, grunged = false) => {
+  const still = [new THREE.Vector4(1, 0, 0, 0), new THREE.Vector4(0, 1, 0, 0)];
+  const resolve = (prefix: string, scale: ThreeNS.Vector4, [x, y] = still, black = new THREE.Vector4(0, 0, 0, 0)) => {
     const rt = makeRT(false);
+    const at = (i: number) => loaded.get(`${prefix}${i}`) ?? blank;
     const mat = passMaterial(THREE, VERT, RESOLVE_FRAG, {
       uMask: { value: mask },
-      uT1: { value: loaded.get(`${prefix}1`) ?? blank },
-      uT2: { value: loaded.get(`${prefix}2`) ?? loaded.get(`${prefix}1`) ?? blank },
-      uT3: { value: loaded.get(`${prefix}3`) ?? loaded.get(`${prefix}1`) ?? blank },
-      uT4: { value: loaded.get(`${prefix}4`) ?? loaded.get(`${prefix}1`) ?? blank },
-      // One scale for the whole family: the original samples every detail
-      // family at the same g_fDetailScale, blended by the mask. Using layer
-      // 1's is the approximation the resolve split forces — a per-texel scale
-      // cannot be resolved ahead of the blend.
-      uScale: { value: new THREE.Vector2(def.layer.g_fDetailScale[0] || 1, def.layer.g_fDetailScale[0] || 1) },
-      uScaled: { value: scaled },
-      uGrunged: { value: grunged },
-      uGrungeXform0: { value: xform("g_vGrungeTexCoordXform0", [1, 0, 0, 0]) },
-      uGrungeXform1: { value: xform("g_vGrungeTexCoordXform1", [0, 1, 0, 0]) },
+      uOne: { value: at(1) },
+      uTwo: { value: at(2) },
+      uThree: { value: at(3) },
+      uFour: { value: at(4) },
+      uScale: { value: scale },
+      uPlaceX: { value: x },
+      uPlaceY: { value: y },
+      uBlack: { value: black },
     });
     runPass(mat, rt);
     return rt.texture;
   };
-  const detail = resolve("g_tDetail", true);
-  const grunge = resolve("g_tGrunge", false, true);
-  const detailNormal = resolve("g_tDetailNormal", true);
-  const damageNormal = resolve("g_tDamageNormal", true);
+  const detail = resolve("g_tDetail", v4("g_fDetailScale"), still, v4("g_fDetailBlackPoint"));
+  const grunge = resolve("g_tGrunge", new THREE.Vector4(1, 1, 1, 1), grungeAt.rows);
+  const detailNormal = resolve("g_tDetailNormal", v4("g_fDetailScale"));
+  const damageNormal = resolve("g_tDamageNormal", v4("g_fDetailScale"));
+  const resolves = targets.splice(0);
 
   // ---- 5..7: shade ------------------------------------------------------------
-  const v4 = (k: string) => new THREE.Vector4(...def.layer[k]);
   // EIGHT, not four — the palette the mask's alpha indexes into.
   const tints = Array.from({ length: 8 }, (_, i) => {
     const t = def.vec[`g_vColorTint${i + 1}`] ?? [1, 1, 1];
     return new THREE.Vector3(t[0] ?? 1, t[1] ?? 1, t[2] ?? 1);
   });
-  // 1-based in the schema; the shader subtracts one. Defaulted so a material
+  // 1-based in the vmat. Defaulted so a material
   // with no indices still addresses real slots rather than reading out of range.
   const pi = def.vec.g_vPatternPaletteIndices ?? [1, 2, 3, 4];
   const paletteIdx = new THREE.Vector4(
-    Math.min(8, Math.max(1, pi[0] ?? 1)),
-    Math.min(8, Math.max(1, pi[1] ?? 2)),
-    Math.min(8, Math.max(1, pi[2] ?? 3)),
-    Math.min(8, Math.max(1, pi[3] ?? 4)),
+    Math.min(7, Math.max(0, (pi[0] ?? 1) - 1)),
+    Math.min(7, Math.max(0, (pi[1] ?? 2) - 1)),
+    Math.min(7, Math.max(0, (pi[2] ?? 3) - 1)),
+    Math.min(7, Math.max(0, (pi[3] ?? 4) - 1)),
   );
-  // Damage levels are a vec2 PER LAYER; packed two layers to a vec4 so the
-  // shader can blend them with the same mask as everything else.
-  const dmgLevels = (from: number) => {
-    const a = def.vec[`g_vDamageLevels${from + 1}`] ?? [0, 1];
-    const b = def.vec[`g_vDamageLevels${from + 2}`] ?? a;
-    return new THREE.Vector4(a[0] ?? 0, a[1] ?? 1, b[0] ?? 0, b[1] ?? 1);
-  };
+  const levels = (end: 0 | 1) =>
+    new THREE.Vector4(...([1, 2, 3, 4].map((i) => def.vec[`g_vDamageLevels${i}`]?.[end] ?? end) as [number, number, number, number]));
   const shade = (mode: number, srgb: boolean) => {
     const rt = makeRT(srgb);
     const mat = passMaterial(THREE, VERT, SHADE_FRAG, {
@@ -879,44 +759,22 @@ export async function compositeGlove(
       uDamageNormal: { value: damageNormal },
       uMode: { value: mode },
       uWear: { value: opts.wear },
-      uCloth: { value: def.cloth },
-      uCurvaturePower: { value: v4("g_fCurvaturePower") },
-      uCurvatureWearBoost: { value: v4("g_fCurvatureWearBoost") },
-      uDetailBlackPoint: { value: v4("g_fDetailBlackPoint") },
-      uDetailBlackPointComp: { value: v4("g_fDetailBlackPointCompensation") },
-      uDetailRoughContrast: { value: v4("g_fDetailRoughnessContrast") },
-      uDetailRoughBright: { value: v4("g_fDetailRoughnessBrightness") },
-      uDetailMetalness: { value: v4("g_fDetailMetalness") },
-      uDamageBleaching: { value: v4("g_fDamageBleaching") },
-      uDamageBrightness: { value: v4("g_fDamageBrightness") },
-      uDamageSaturation: { value: v4("g_fDamageSaturation") },
-      uDamageMetalness: { value: v4("g_fDamageMetalness") },
-      uGrungeMax: { value: v4("g_fGrungeMax") },
-      uDetailGrunge: { value: v4("g_fDetailGrunge") },
-      uGrimeSaturation: { value: v4("g_fGrimeSaturation") },
-      uGrimeBrightness: { value: v4("g_fGrimeBrightness") },
+      ...Object.fromEntries(LAYERED.map((k) => [`u${k.slice(3)}`, { value: v4(k) }])),
+      ...Object.fromEntries(WHOLE.map((k) => [`u${k.slice(3)}`, { value: def.scalar[k] }])),
       uTint: { value: tints },
-      // 0 would collapse the 9 taps onto one texel — a hard-edged palette.
-      uColorMaskBlur: { value: def.scalar.g_fColorMaskBlur || 1 },
-      uHasPatternFlag: { value: def.pattern && !!loaded.get("g_tPattern") },
+      uDamageStart: { value: levels(0) },
+      uDamageEnd: { value: levels(1) },
+      uPatternX: { value: pattern.rows[0] },
+      uPatternY: { value: pattern.rows[1] },
+      uPatternTurn: { value: new THREE.Vector4(turnX[0], turnX[1], turnY[0], turnY[1]) },
+      uGrungeX: { value: grungeAt.rows[0] },
+      uGrungeY: { value: grungeAt.rows[1] },
+      uPalette: { value: paletteIdx },
+      // 1-based in the vmat: read raw, Crimson Web printed its web over the red
+      // strap (slot 2) instead of the grey back (slot 1).
+      uReplaces: { value: Math.min(7, Math.max(0, def.patternReplaceIndex - 1)) },
       uPatternMode: { value: def.patternMode },
-      // 1-based in the vmat, like the palette indices beside it; the shader
-      // indexes its 8 accumulated weights from 0. The finishes say 1..8 and
-      // never 0 — four Sport Gloves say 8, past the end of a 0-based array —
-      // and read raw, Crimson Web printed its web over the red strap (slot 2)
-      // instead of the grey back (slot 1) its own palette starts from.
-      uPatternReplaceIndex: { value: Math.min(7, Math.max(0, def.patternReplaceIndex - 1)) },
-      uPatternPaletteIdx: { value: paletteIdx },
-      uPatternMetalness: { value: def.scalar.g_fPatternMetalness },
-      uPatternRoughBright: { value: def.scalar.g_fPatternRoughnessBrightness || 1 },
-      uPaintThickness: { value: def.scalar.g_fPaintThickness },
-      uDetailNormalContrast: { value: v4("g_fDetailNormalContrast") },
-      uPatternRotXform0: { value: patRot0 },
-      uPatternRotXform1: { value: patRot1 },
-      uPatternXform0: { value: patXform0 },
-      uPatternXform1: { value: patXform1 },
-      uDamageLevelsA: { value: dmgLevels(0) },
-      uDamageLevelsB: { value: dmgLevels(2) },
+      uPrinted: { value: def.pattern && !!loaded.get("g_tPattern") },
     });
     runPass(mat, rt);
     return rt.texture;
@@ -927,6 +785,8 @@ export async function compositeGlove(
 
   renderer.setRenderTarget(prevTarget);
   quad.geometry.dispose();
+  if (opts.debug) targets.push(...resolves);
+  else resolves.forEach((t) => t.dispose());
   return {
     albedo,
     rm,

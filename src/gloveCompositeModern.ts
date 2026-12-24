@@ -759,13 +759,9 @@ vec3 decodeNormalPair(float a, float b) {
 }
 /** LAYER normals (g_tSubstrateNormal*, g_tSurfaceNormal*) — ALPHA and GREEN. */
 vec3 decodeLayerNormal(vec4 t) { return decodeNormalPair(t.w, t.y); }
-/** The OBJECT normal (g_tNormal) — RED and GREEN. Different map, different
- *  encode, same shader. Using the layer swizzle here drove the composite normal
- *  to a mean of (52, 28, 127) — near fully sideways — against the (121, 128,
- *  245) the legacy compositor produces through the identical readback path.
- *  That side-by-side is what identified it; neither number means anything
- *  alone. */
-vec3 decodeObjectNormal(vec4 t) { return decodeNormalPair(t.x, t.y); }
+/** The OBJECT normal (g_tNormal). The export has already unpacked it, so it is
+ *  read plain: unpacking it again turned every seam by 45 degrees. */
+vec3 decodeObjectNormal(vec4 t) { return normalize(t.xyz * 2.0 - 1.0); }
 
 void main() {
   vec2 uv = vUv;
