@@ -208,6 +208,9 @@ DELETE FROM inventory.loadout_preset_slots
 -- drop the links and mint a fresh set each time — the inventory would grow a
 -- new copy of every sticker on every sync. Those keep their inline `w` forever,
 -- which is exactly what that fallback is for.
+--
+-- A souvenir's stickers are the event's own, stored with `inst: null` on purpose
+-- (linkAttachments): owned by nobody, so not ones that were never linked.
 DO $$
 DECLARE
   r       RECORD;
@@ -216,14 +219,14 @@ DECLARE
   new_id  bigint;
 BEGIN
   FOR r IN
-    SELECT id, steam_id, stickers, patches, charm_id, charm_offset
+    SELECT id, steam_id, stickers, patches, charm_id, charm_offset, souvenir
       FROM inventory.owned_items
      WHERE origin <> 'steam'
        AND (jsonb_typeof(stickers) = 'array'
          OR jsonb_typeof(patches) = 'array'
          OR charm_id IS NOT NULL)
   LOOP
-    IF jsonb_typeof(r.stickers) = 'array' THEN
+    IF jsonb_typeof(r.stickers) = 'array' AND NOT r.souvenir THEN
       out_arr := '[]'::jsonb;
       FOR el IN SELECT value FROM jsonb_array_elements(r.stickers) LOOP
         IF jsonb_typeof(el) = 'null' THEN
