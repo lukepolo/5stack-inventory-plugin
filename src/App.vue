@@ -187,7 +187,7 @@ import type { SavedCraft } from "./stickerCraftsModel";
 import { loadStickerCrafts } from "./stickerCraftsModel";
 import { useStickerCraftPlacement, type OutlineSpot } from "./composables/useStickerCraftPlacement";
 import { usePersistedBool, usePersistedEnum, usePersistedNumber } from "./composables/usePersistedRef";
-import { accentSoft, ART_FADE_B, attachmentsOf, canInspect, CARD_ART, CARD_CHROME_PX, glowStyle, hasScratch, hasSeed, hasWear, isCustomizable, isReadOnly, itemName, RARITY_META, rarityName, rarityRank, selRing, STEAM_BLUE, stripName, weaponName, wearGradient, wearTier, wearPositionInTier } from "./itemVisuals";
+import { accentSoft, ART_FADE_B, attachmentsOf, canInspect, CARD_ART, caseWonText, CARD_CHROME_PX, glowStyle, hasScratch, hasSeed, hasWear, isCustomizable, isReadOnly, itemName, RARITY_META, rarityName, rarityRank, selRing, STEAM_BLUE, stripName, weaponName, wearGradient, wearTier, wearPositionInTier } from "./itemVisuals";
 import { stackByDesign, TINT_SUFFIX } from "./decks";
 import { evictPaintTextures, loadPaintDef, seedMovesPattern, type PaintDef } from "./paintComposite";
 import { formatGunTrait, gunPlacement, gunPlacementTable, gunPlacementTraits } from "./gunPattern";
@@ -1488,7 +1488,11 @@ const showPresets = computed(() =>
  * row that would have worked, or a row that returns that sentence.
  */
 const PRESET_LIMIT = 6;
-const presetsFull = computed(() => presets.value.length >= PRESET_LIMIT);
+/** The Cases loadout sits outside the limit, so it is left out of the count. */
+const ownPresetCount = computed(() => presets.value.filter((p) => !p.cases).length);
+const presetsFull = computed(() => ownPresetCount.value >= PRESET_LIMIT);
+/** Wearing the Cases loadout: only case-won skins go in, the server refuses the rest. */
+const casesActive = computed(() => !viewerId.value && !!activePreset.value?.cases);
 
 async function loadPresets() {
   // Swallowed rather than surfaced: frontend and backend ship as separate
@@ -1497,11 +1501,13 @@ async function loadPresets() {
   // control — and not as a failed page load.
   // A visitor reads the owner's list from the public route; it carries the same
   // id/name/active/count and nothing more. Same swallow for the same reason.
-  presets.value = viewerId.value
+  const list = viewerId.value
     ? await fetchPlayerPresets(viewerId.value).catch(() => [])
     : canEdit.value
       ? await fetchPresets().catch(() => [])
       : [];
+  // The server stores the Cases name in English; show it in the UI language.
+  presets.value = list.map((p) => (p.cases ? { ...p, name: tr("inventory.presets.cases_name", "Cases") } : p));
   void loadPresetRows();
 }
 
@@ -1894,6 +1900,10 @@ function reconcileRefresh(freshLoadout: LoadoutEntry[], freshInv: InventoryItem[
  * always both for a shared slot. Resolves whether it is now there.
  */
 async function equipInstanceAt(inst: InventoryItem, pos: string, teams?: Team[]): Promise<boolean> {
+  if (casesActive.value && inst.origin !== "case") {
+    notify(tr("inventory.presets.cases_only", "Only skins won from cases fit the Cases loadout."));
+    return false;
+  }
   const sides = (isShared(pos) ? (["CT", "T"] as Team[]) : (teams ?? [team.value])).map((t) => ({
     team: t,
     slot: slotOnTeam(inst, pos, t),
@@ -1913,6 +1923,10 @@ async function equipInstanceAt(inst: InventoryItem, pos: string, teams?: Team[])
 }
 // Free equip of a vanilla default weapon into a position (replace mode / reset).
 async function equipDefaultAt(weapon: CatalogWeapon, pos: string) {
+  if (casesActive.value) {
+    notify(tr("inventory.presets.cases_only", "Only skins won from cases fit the Cases loadout."));
+    return;
+  }
   try {
     await equip({ team: team.value, slot: pos, item_id: weapon.id });
     await refreshAll();
@@ -1932,6 +1946,7 @@ const dragInst = ref<InventoryItem | null>(null);
 const dragOverPos = ref<string | null>(null);
 function canDropOn(pos: string, i: InventoryItem | null = dragInst.value): boolean {
   if (!i?.item) return false;
+  if (casesActive.value && i.origin !== "case") return false;
   if (isSpecial(pos) || isSpecial(i.slot ?? "")) return i.slot === pos;
   const model = i.item.model;
   if (!model || !catsForPos(pos).includes(i.item.category ?? "")) return false;
@@ -2005,6 +2020,8 @@ function weaponFitsPos(w: CatalogWeapon | undefined, pos: string): boolean {
 // somewhere the game can't put it.
 function canSwap(a: string | null, b: string): boolean {
   if (!a || a === b) return false;
+  // In Cases an empty position holds nothing to move.
+  if (casesActive.value && rowFor(a)?.item_instance_id == null && rowFor(b)?.item_instance_id == null) return false;
   return weaponFitsPos(occupantWeapon(a), b) && weaponFitsPos(occupantWeapon(b), a);
 }
 function onCellDragStart(pos: string, e: DragEvent) {
@@ -2768,7 +2785,7 @@ function openEdit(inst: InventoryItem, warm: "edit" | "open" = "edit") {
   craftModel.value = inst.item.model ?? null;
   viewOnly.value = false;
   craftInstId.value = inst.id;
-  duplicating.value = inst.origin === "steam";
+  duplicating.value = isReadOnly(inst);
   editingId.value = duplicating.value ? null : inst.id;
   const stickers = emptySlots(MAX_STICKERS);
   (inst.stickers ?? []).forEach((st, i) => {
@@ -10970,6 +10987,7 @@ watch([crumbTrail, () => props.path], ([trail]) => props.setCrumb?.(trail), { im
                   :share-note="isSkinned(focusRow) && canEdit ? ITEM_LINK_NOTE : undefined"
                   :can-edit-item="isSkinned(focusRow) && canEdit && !!focusInstance && isCustomizable(focusRow?.item)"
                   :read-only="!!focusInstance && isReadOnly(focusInstance)"
+                  :case-item="focusInstance?.origin === 'case'"
                   @inspect="inspectLoadoutRow(focusRow)"
                   @edit="focusInstance && openEdit(focusInstance)"
                 />
@@ -12206,10 +12224,15 @@ watch([crumbTrail, () => props.path], ([trail]) => props.setCrumb?.(trail), { im
                  a third team dot, or as nothing at all. Different KIND of mark,
                  not a different shade. -->
             <RefreshCw
-              v-if="craftInst && isReadOnly(craftInst)"
+              v-if="craftInst?.origin === 'steam'"
               class="h-3 w-3 flex-none"
               :style="{ color: STEAM_BLUE }"
               title="Synced from your Steam inventory — read-only"
+            />
+            <Package
+              v-else-if="craftInst?.origin === 'case'"
+              class="h-3 w-3 flex-none text-muted-foreground"
+              :title="tr('inventory.editor.case_tip', '{won} (read-only)', { won: caseWonText(craftInst, tr) })"
             />
             <Hammer
               v-else-if="craftInst"
@@ -12265,6 +12288,7 @@ watch([crumbTrail, () => props.path], ([trail]) => props.setCrumb?.(trail), { im
               :share-note="route.name === 'draft' ? undefined : ITEM_LINK_NOTE"
               :can-edit-item="canEdit && !!craftInst && isCustomizable(craftInst.item)"
               :read-only="!!craftInst && isReadOnly(craftInst)"
+              :case-item="craftInst?.origin === 'case'"
               :can-delete="!!craftInst && canEdit"
               @inspect="viewOnly && craftInstId != null ? openInspectLink(craftInstId) : openCraftInspect()"
               @edit="craftViewEdit"
@@ -13055,7 +13079,7 @@ watch([crumbTrail, () => props.path], ([trail]) => props.setCrumb?.(trail), { im
           <button
             v-if="viewOnly && canEdit && craftInst && isCustomizable(craftInst.item)"
             class="flex h-9 items-center gap-1.5 rounded-md border border-border px-4 text-f11 font-semibold uppercase tracking-wider text-muted-foreground tac-action"
-            :title="isReadOnly(craftInst) ? 'Synced from Steam and read-only — craft your own copy of it' : 'Edit this item'"
+            :title="craftInst.origin === 'case' ? tr('inventory.editor.case_read_only_tip', '{won}, read-only: craft your own copy of it', { won: caseWonText(craftInst, tr) }) : isReadOnly(craftInst) ? 'Synced from Steam and read-only — craft your own copy of it' : 'Edit this item'"
             @click="craftViewEdit"
           >
             <Copy v-if="isReadOnly(craftInst)" class="h-3.5 w-3.5" /><Pencil v-else class="h-3.5 w-3.5" />
@@ -13564,6 +13588,7 @@ watch([crumbTrail, () => props.path], ([trail]) => props.setCrumb?.(trail), { im
                indented past the others. -->
           <Check class="h-3.5 w-3.5 flex-none" :class="p.id === shownPresetId ? '' : 'opacity-0'" />
           <span class="min-w-0 flex-1 truncate">{{ p.name }}</span>
+          <Package v-if="p.cases" class="h-3.5 w-3.5 flex-none text-muted-foreground" aria-hidden="true" />
           <span class="flex-none font-mono text-f9 text-muted-foreground/50">{{ p.slots }}</span>
         </button>
       </template>
@@ -13579,7 +13604,11 @@ watch([crumbTrail, () => props.path], ([trail]) => props.setCrumb?.(trail), { im
            the action is synchronous up to the point it captures its target, so
            the order in each handler is load-bearing. -->
       <template v-if="canEdit">
-      <button :class="[MENU_ROW, isCompact && 'border-t border-border']" @click="presetCtx = null; startPresetRename(); presetMenuFor = null">
+      <!-- The Cases loadout keeps its name and can't be deleted. -->
+      <div v-if="presetMenuTarget?.cases" :class="['flex items-center gap-1.5 px-3 py-2 text-f11 leading-relaxed text-muted-foreground', isCompact && 'border-t border-border']">
+        <Package class="h-3.5 w-3.5 flex-none" /> {{ tr('inventory.presets.cases_hint', 'Skins won from cases land here. Only those skins fit this loadout.') }}
+      </div>
+      <button v-else :class="[MENU_ROW, isCompact && 'border-t border-border']" @click="presetCtx = null; startPresetRename(); presetMenuFor = null">
         <Pencil class="h-3.5 w-3.5" /> Rename…
       </button>
       <!-- Creation rows are COMPACT only. On desktop this menu is raised from a
@@ -13609,7 +13638,7 @@ watch([crumbTrail, () => props.path], ([trail]) => props.setCrumb?.(trail), { im
            becomes available without first creating another, so a dead row here
            would only ever be furniture. -->
       <button
-        v-if="presets.length > 1"
+        v-if="ownPresetCount > 1 && !presetMenuTarget?.cases"
         :class="[MENU_ROW, 'border-t border-border text-muted-foreground hover:!text-[#ff7a6a]']"
         @click="presetCtx = null; askDeletePreset(); presetMenuFor = null"
       >

@@ -198,6 +198,14 @@ spec:
                 secretKeyRef:
                   name: inventory-secrets
                   key: DATABASE_URL
+            # Optional: sha256 hex of the key a cases plugin sends to
+            # /internal/cases/*. Unset, those endpoints answer 401.
+            - name: CASES_PLUGIN_KEY_SHA256
+              valueFrom:
+                secretKeyRef:
+                  name: inventory-secrets
+                  key: CASES_PLUGIN_KEY_SHA256
+                  optional: true
             - name: CS2_DIR
               value: /cs2-game
             # Scratch (CLI download + raw decompile) goes on the models mount

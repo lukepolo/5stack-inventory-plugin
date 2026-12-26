@@ -172,9 +172,29 @@ export function itemName(
   return item.altName ? `${base} (${item.altName})` : base;
 }
 
-// Steam imports mirror a real inventory, so the backend rejects edits to them
-// (POST /api/inventory/:id). The UI offers "duplicate to edit" instead.
-export const isReadOnly = (i: InventoryItem) => i.origin === "steam";
+// Steam imports mirror a real inventory and case skins are what a case gave, so
+// the backend rejects edits to both (POST /api/inventory/:id). The UI offers
+// "duplicate to edit" instead.
+export const isReadOnly = (i: InventoryItem) => i.origin === "steam" || i.origin === "case";
+
+/** Where a case item was won, in words. */
+export function caseWonText(
+  item: { case_source?: string | null },
+  tr: (key: string, fallback: string) => string,
+): string {
+  switch (item.case_source) {
+    case "battle":
+      return tr("inventory.badges.case_battle", "Won in a case battle");
+    case "upgrade":
+      return tr("inventory.badges.case_upgrade", "Won in an upgrade");
+    case "daily":
+      return tr("inventory.badges.case_daily", "Won as a daily drop");
+    case "reward":
+      return tr("inventory.badges.case_reward", "Won as a reward");
+    default:
+      return tr("inventory.badges.case", "Won from a case");
+  }
+}
 
 // Which cs2-lib types we can actually put on screen in 3D. Music kits and
 // graffiti have no 3D form at all; offering a button that silently falls back

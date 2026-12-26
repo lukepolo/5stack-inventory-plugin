@@ -13,7 +13,7 @@
 import { computed, inject } from "vue";
 import { Copy, Crosshair, ExternalLink, Maximize2, Pencil, Trash2 } from "lucide-vue-next";
 import type { InventoryItem } from "../api";
-import { canInspect, isCustomizable, isReadOnly } from "../itemVisuals";
+import { canInspect, caseWonText, isCustomizable, isReadOnly } from "../itemVisuals";
 import { resolveViewerModelSync } from "../viewerModel";
 import { isCoarse } from "../responsive";
 
@@ -45,7 +45,7 @@ const emit = defineEmits<{ (e: "focus" | "view3d" | "inspect" | "edit" | "duplic
 
 // Steam-synced items are read-only server-side, so they get Duplicate where
 // crafted items get Edit — never both.
-const tr = inject<(k: string, f: string) => string>("tr", (_k, f) => f);
+const tr = inject<(k: string, f: string, vars?: Record<string, unknown>) => string>("tr", (_k, f) => f);
 
 const readOnly = computed(() => !!props.inst && isReadOnly(props.inst));
 // Hidden, not disabled, for types we have no models for.
@@ -100,7 +100,7 @@ const ICON = computed(() => (props.stage ? "h-3.5 w-3.5" : props.compact ? "h-2.
     <span
       v-if="readOnly && !stage"
       :class="BTN"
-      :title="tr('inventory.actions.duplicate', 'Synced from Steam and read-only — craft your own copy of it')"
+      :title="inst?.origin === 'case' ? tr('inventory.editor.case_read_only_tip', '{won}, read-only: craft your own copy of it', { won: caseWonText(inst, tr) }) : tr('inventory.actions.duplicate', 'Synced from Steam and read-only — craft your own copy of it')"
       @click.stop="emit('duplicate')"
     ><Copy :class="ICON" /></span>
     <span v-else-if="canEditItem && !stage" :class="BTN" :title="tr('inventory.actions.edit', 'Edit item')" @click.stop="emit('edit')"><Pencil :class="ICON" /></span>

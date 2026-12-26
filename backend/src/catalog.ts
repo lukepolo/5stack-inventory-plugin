@@ -1493,6 +1493,91 @@ export const isOwnable = (id: number) =>
 export const catalogSummary = (): { id: number; name: string; type: string }[] =>
   items.map((i) => ({ id: i.id, name: i.name, type: i.type as string }));
 
+export interface CaseCatalogRow {
+  id: number;
+  def_index: number | null;
+  paint_index: number | null;
+  name: string;
+  alt_name: string | null;
+  kind: "weapon" | "knife" | "glove";
+  model: string | null;
+  teams: ("CT" | "T")[];
+  rarity_color: string | null;
+  image: string | null;
+  collection: string | null;
+  wear_min: number | null;
+  wear_max: number | null;
+  seed_min: number | null;
+  seed_max: number | null;
+}
+
+/** What a cases plugin may put in a case: weapon finishes, knives and glove
+ *  finishes that have artwork. Served by backend/src/cases.ts. */
+export function getCaseCatalog(): CaseCatalogRow[] {
+  return items
+    .filter(
+      (i) =>
+        !!i.imagePath &&
+        ((i.type === "weapon" && !!i.variantIndex) ||
+          (i.type === "melee" && !i.isDefault) ||
+          (i.type === "glove" && !!i.variantIndex)),
+    )
+    .map((i) => {
+      const range = wearRange(i);
+      return {
+        id: i.id,
+        def_index: i.definitionIndex ?? null,
+        paint_index: i.variantIndex ?? null,
+        name: i.name,
+        alt_name: i.alternateName ?? null,
+        kind: i.type === "melee" ? "knife" : i.type === "glove" ? "glove" : "weapon",
+        model: i.modelKey ?? null,
+        teams: teamsOf(i),
+        rarity_color: (i.rarityColor as string) ?? null,
+        image: img(i.imagePath),
+        collection: collectionOf(i) || null,
+        wear_min: range.wearMin ?? null,
+        wear_max: range.wearMax ?? null,
+        seed_min: range.seedMin ?? null,
+        seed_max: range.seedMax ?? null,
+      };
+    });
+}
+
+export interface WeaponCaseRow {
+  id: number;
+  name: string;
+  image: string | null;
+  contentIds: number[];
+  specialIds: number[];
+}
+
+/** The real CS2 weapon cases, newest first (catalog order is release order).
+ *  A real case opens with a key and holds Mil-Spec or better only, which
+ *  leaves out collection packages and the sealed terminals. */
+export function getWeaponCases(): WeaponCaseRow[] {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const milSpec = CS2RarityColorOrder["#4b69ff"];
+  const caseGrade = (id: number) => rarityRank(byId.get(id)?.rarityColor ?? "") >= milSpec;
+  return items
+    .filter(
+      (i) =>
+        i.type === "case" &&
+        i.containerType === CS2ContainerType.WeaponCase &&
+        i.definitionIndex != null &&
+        (i.keyIds?.length ?? 0) > 0 &&
+        (i.contentIds ?? []).every(caseGrade),
+    )
+    .map((i) => ({
+      id: i.definitionIndex as number,
+      name: i.name.replace(/^Container \| /, ""),
+      image: img(i.imagePath),
+      contentIds: [...(i.contentIds ?? [])],
+      specialIds: [...(i.specialIds ?? [])],
+    }))
+    .reverse();
+}
+
 const baseWeapon = (model: string) =>
   items.find((i) => i.type === "weapon" && i.modelKey === model && !i.variantIndex);
 
