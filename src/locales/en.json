@@ -225,7 +225,11 @@
     "badges": {
       "stattrak_kills": "StatTrak™ — {kills} kills",
       "souvenir": "Souvenir",
-      "case": "Won from a case"
+      "case": "Won from a case",
+      "case_battle": "Won in a case battle",
+      "case_upgrade": "Won in an upgrade",
+      "case_daily": "Won as a daily drop",
+      "case_reward": "Won as a reward"
     },
     "specs": {
       "nametag": "Name tag",
@@ -298,8 +302,8 @@
       "cases_only": "Only skins won from cases fit the Cases loadout."
     },
     "editor": {
-      "case_tip": "Won from a case (read-only)",
-      "case_read_only_tip": "Won from a case and read-only: craft your own copy of it"
+      "case_tip": "{won} (read-only)",
+      "case_read_only_tip": "{won}, read-only: craft your own copy of it"
     }
   }
 }

@@ -177,6 +177,25 @@ export function itemName(
 // "duplicate to edit" instead.
 export const isReadOnly = (i: InventoryItem) => i.origin === "steam" || i.origin === "case";
 
+/** Where a case item was won, in words. */
+export function caseWonText(
+  item: { case_source?: string | null },
+  tr: (key: string, fallback: string) => string,
+): string {
+  switch (item.case_source) {
+    case "battle":
+      return tr("inventory.badges.case_battle", "Won in a case battle");
+    case "upgrade":
+      return tr("inventory.badges.case_upgrade", "Won in an upgrade");
+    case "daily":
+      return tr("inventory.badges.case_daily", "Won as a daily drop");
+    case "reward":
+      return tr("inventory.badges.case_reward", "Won as a reward");
+    default:
+      return tr("inventory.badges.case", "Won from a case");
+  }
+}
+
 // Which cs2-lib types we can actually put on screen in 3D. Music kits and
 // graffiti have no 3D form at all; offering a button that silently falls back
 // to the flat image reads as broken, so it is hidden rather than dead.

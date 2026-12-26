@@ -113,7 +113,7 @@ try {
   check("grant: 200", g1.status, 200);
   check("grant: not a replay", g1.body.replay, false);
   check("grant: the slot", g1.body.slot, "r2");
-  check("grant: wear from the skin's range", g1.body.wear, ak.wear_min);
+  check("grant: wear from the skin's range", g1.body.wear, Math.fround(ak.wear_min));
   const inst1 = String(g1.body.instance_id);
   const presetsA = await presetsOf(A);
   check("grant: an ordinary preset was minted first", presetsA.map((p) => [p.name, p.active, p.kind]), [
@@ -130,6 +130,21 @@ try {
     "grant: the item is case-won and plain",
     (await pool.query(`SELECT origin, stattrak, nametag, stickers FROM inventory.owned_items WHERE id = $1`, [inst1])).rows[0],
     { origin: "case", stattrak: false, nametag: null, stickers: null },
+  );
+
+  // Where it was won, when the cases plugin says so.
+  const sourceOf = async (id: unknown) =>
+    (await pool.query(`SELECT case_source FROM inventory.owned_items WHERE id = $1`, [id])).rows[0].case_source;
+  check("grant: no source sent, none stored", await sourceOf(inst1), null);
+  const SRC = "76561198000000009";
+  for (const source of ["open", "battle", "upgrade", "daily", "reward"]) {
+    const g = await grantCaseItem(pool, { steam_id: SRC, catalog_id: ak.id, ref: `grant:src:${source}`, source }, fixed);
+    check(`grant: source ${source} is stored`, await sourceOf(g.body.instance_id), source);
+  }
+  const odd = await grantCaseItem(pool, { steam_id: SRC, catalog_id: ak.id, ref: "grant:src:odd", source: "lottery" }, fixed);
+  check("grant: an unknown source still grants, unnamed", [odd.status, await sourceOf(odd.body.instance_id)], [200, null]);
+  await refused("guard: a stored source cannot be changed", () =>
+    pool.query(`UPDATE inventory.owned_items SET case_source = 'open' WHERE steam_id = $1 AND case_source = 'upgrade'`, [SRC]),
   );
 
   // Idempotency.

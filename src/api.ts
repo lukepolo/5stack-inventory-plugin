@@ -323,6 +323,8 @@ export interface InventoryItem {
   item: CatalogItem | null;
   equipped: { team: Team; slot: string }[];
   origin?: "crafted" | "steam" | "copied" | "case";
+  /** Case items: where it was won. Null when the cases plugin did not say. */
+  case_source?: string | null;
   /** This item's own market price. Summing this column across an inventory
    *  counts every thing exactly once — an applied sticker is its own row here
    *  as well as a line on the weapon it sits on. */

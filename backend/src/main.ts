@@ -2336,7 +2336,7 @@ app.get("/api/inventory", async (request, reply) => {
   const [{ rows: items }, { rows: equips }] = await Promise.all([
     pool.query<ItemRow>(
       `SELECT id, item_id, wear, seed, stattrak, stattrak_count, souvenir, highlight, nametag, style, upgrade_level,
-              stickers, charm_id, charm_offset, patches, sticker_group, origin, created_at
+              stickers, charm_id, charm_offset, patches, sticker_group, origin, case_source, created_at
        FROM inventory.owned_items WHERE steam_id = $1 ORDER BY id DESC`,
       [identity.steamId],
     ),

@@ -21,6 +21,7 @@ ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS charm_id integer; -- 
 ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS patches jsonb;    -- up to 3 patch item ids (agents)
 ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS stattrak_count integer NOT NULL DEFAULT 0;
 ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS origin text NOT NULL DEFAULT 'crafted'; -- crafted | steam | copied | case
+ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS case_source text; -- case items: open | battle | upgrade | daily | reward, null when unknown
 ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS steam_asset_id text; -- Steam asset id for import dedupe
 ALTER TABLE inventory.owned_items ADD COLUMN IF NOT EXISTS charm_offset jsonb;  -- {x,y,z} keychain placement
 -- A placed Sticker Craft: {name, slots, linked}, the sticker slots that move and

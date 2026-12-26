@@ -187,7 +187,7 @@ import type { SavedCraft } from "./stickerCraftsModel";
 import { loadStickerCrafts } from "./stickerCraftsModel";
 import { useStickerCraftPlacement, type OutlineSpot } from "./composables/useStickerCraftPlacement";
 import { usePersistedBool, usePersistedEnum, usePersistedNumber } from "./composables/usePersistedRef";
-import { accentSoft, ART_FADE_B, attachmentsOf, canInspect, CARD_ART, CARD_CHROME_PX, glowStyle, hasScratch, hasSeed, hasWear, isCustomizable, isReadOnly, itemName, RARITY_META, rarityName, rarityRank, selRing, STEAM_BLUE, stripName, weaponName, wearGradient, wearTier, wearPositionInTier } from "./itemVisuals";
+import { accentSoft, ART_FADE_B, attachmentsOf, canInspect, CARD_ART, caseWonText, CARD_CHROME_PX, glowStyle, hasScratch, hasSeed, hasWear, isCustomizable, isReadOnly, itemName, RARITY_META, rarityName, rarityRank, selRing, STEAM_BLUE, stripName, weaponName, wearGradient, wearTier, wearPositionInTier } from "./itemVisuals";
 import { stackByDesign, TINT_SUFFIX } from "./decks";
 import { evictPaintTextures, loadPaintDef, seedMovesPattern, type PaintDef } from "./paintComposite";
 import { formatGunTrait, gunPlacement, gunPlacementTable, gunPlacementTraits } from "./gunPattern";
@@ -12231,7 +12231,7 @@ watch([crumbTrail, () => props.path], ([trail]) => props.setCrumb?.(trail), { im
             <Package
               v-else-if="craftInst?.origin === 'case'"
               class="h-3 w-3 flex-none text-muted-foreground"
-              :title="tr('inventory.editor.case_tip', 'Won from a case (read-only)')"
+              :title="tr('inventory.editor.case_tip', '{won} (read-only)', { won: caseWonText(craftInst, tr) })"
             />
             <Hammer
               v-else-if="craftInst"
@@ -13078,7 +13078,7 @@ watch([crumbTrail, () => props.path], ([trail]) => props.setCrumb?.(trail), { im
           <button
             v-if="viewOnly && canEdit && craftInst && isCustomizable(craftInst.item)"
             class="flex h-9 items-center gap-1.5 rounded-md border border-border px-4 text-f11 font-semibold uppercase tracking-wider text-muted-foreground tac-action"
-            :title="craftInst.origin === 'case' ? tr('inventory.editor.case_read_only_tip', 'Won from a case and read-only: craft your own copy of it') : isReadOnly(craftInst) ? 'Synced from Steam and read-only — craft your own copy of it' : 'Edit this item'"
+            :title="craftInst.origin === 'case' ? tr('inventory.editor.case_read_only_tip', '{won}, read-only: craft your own copy of it', { won: caseWonText(craftInst, tr) }) : isReadOnly(craftInst) ? 'Synced from Steam and read-only — craft your own copy of it' : 'Edit this item'"
             @click="craftViewEdit"
           >
             <Copy v-if="isReadOnly(craftInst)" class="h-3.5 w-3.5" /><Pencil v-else class="h-3.5 w-3.5" />

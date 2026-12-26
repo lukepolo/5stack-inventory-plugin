@@ -77,7 +77,7 @@ const emit = defineEmits<{
          copy can be a scroll away. -->
     <Tooltip
       v-if="viewOnly && canEditItem"
-      :text="readOnly ? (caseItem ? 'Won from a case and read-only: craft your own copy' : 'Synced from Steam and read-only — craft your own copy') : 'Edit this item'"
+      :text="readOnly ? (caseItem ? 'Won in the cases game and read-only: craft your own copy' : 'Synced from Steam and read-only — craft your own copy') : 'Edit this item'"
     >
       <button
         class="grid place-items-center rounded-md border border-border text-muted-foreground tac-action"

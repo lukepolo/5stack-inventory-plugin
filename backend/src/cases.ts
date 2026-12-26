@@ -141,6 +141,9 @@ export function sentWear(value: unknown, skin: Pick<CaseSkin, "wear_min" | "wear
   return w >= Math.fround(skin.wear_min) && w <= Math.fround(skin.wear_max) ? w : null;
 }
 
+/** Where the cases plugin says a skin was won. */
+const CASE_SOURCES = new Set(["open", "battle", "upgrade", "daily", "reward"]);
+
 export const cryptoRng: Rng = {
   wear: (min, max) => min + (randomInt(0, 2 ** 32) / 2 ** 32) * (max - min),
   seed: (min, max) => randomInt(min, max + 1),
@@ -189,7 +192,7 @@ async function replayGrant(q: Pool | PoolClient, ref: string, steamId: string, c
  */
 export async function grantCaseItem(
   pool: Pool,
-  body: { steam_id?: unknown; catalog_id?: unknown; ref?: unknown; wear?: unknown },
+  body: { steam_id?: unknown; catalog_id?: unknown; ref?: unknown; wear?: unknown; source?: unknown },
   rng: Rng = cryptoRng,
 ): Promise<Result> {
   // A string only: a SteamID64 sent as a JSON number has already lost digits.
@@ -205,6 +208,8 @@ export async function grantCaseItem(
   if (!skin) return bad(400, "unknown_catalog_id");
   const sent = sentWear(body.wear, skin);
   if (sent === null) return bad(400, "bad_wear");
+  // Only a label: one this version does not know never stops a grant.
+  const source = typeof body.source === "string" && CASE_SOURCES.has(body.source) ? body.source : null;
 
   try {
     return await inTx(pool, async (client) => {
@@ -242,9 +247,9 @@ export async function grantCaseItem(
       const seed = skin.seed_min != null && skin.seed_max != null ? rng.seed(skin.seed_min, skin.seed_max) : null;
       await client.query(`SELECT set_config('inventory.case_mint', 'on', true)`);
       const { rows: minted } = await client.query<{ id: string }>(
-        `INSERT INTO inventory.owned_items (steam_id, item_id, wear, seed, origin)
-         VALUES ($1, $2, $3, $4, 'case') RETURNING id`,
-        [steamId, skin.id, wear, seed],
+        `INSERT INTO inventory.owned_items (steam_id, item_id, wear, seed, origin, case_source)
+         VALUES ($1, $2, $3, $4, 'case', $5) RETURNING id`,
+        [steamId, skin.id, wear, seed, source],
       );
       await client.query(`SELECT set_config('inventory.case_mint', 'off', true)`);
       const instanceId = String(minted[0].id);
